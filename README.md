@@ -16,9 +16,9 @@ Una aplicación que recupera decisiones técnicas de issues y pull requests de G
 - Los enlaces de evidencia apuntan a mensajes importados.
 - Repetir la importación actualiza los hilos existentes sin duplicarlos.
 
-## Tecnologías propuestas
+## Tecnologías
 
-Laravel, Blade y MySQL para la aplicación. API de GitHub para importar conversaciones y un proveedor de IA configurable para extraer las fichas.
+Python y SQLite para el prototipo, la API de GitHub para importar conversaciones y Ollama para generar fichas en el equipo.
 
 ## Caso para la demo
 
@@ -34,7 +34,26 @@ Carga las conversaciones de demo. Puedes consultar sus mensajes, editar y public
 
 Pega la URL de un issue o PR público y pulsa **Importar de GitHub**. Se crea un borrador con el hilo y sus enlaces. En un PR se incluyen los comentarios de conversación, las revisiones y el evento de fusión cuando exista. Quedan fuera los comentarios sobre líneas del diff. Si vuelves a importar el mismo enlace, se actualiza la conversación y se conserva la ficha.
 
-Para habilitar **Proponer ficha con IA**, configura `OPENAI_API_KEY` en el entorno desde donde ejecutas `python app.py`. Puedes seleccionar otro modelo compatible con respuestas JSON mediante `DIARIO_AI_MODEL`. El predeterminado es `gpt-4.1-mini`. Al pulsar el botón se envía el texto público del hilo a OpenAI. La propuesta se aplica al formulario para que puedas revisar sus citas y corregirla antes de guardarla o publicarla.
+### Activar la IA local en Windows
+
+1. Instala [Ollama para Windows](https://ollama.com/download/windows).
+2. Si Ollama se abrió en la bandeja del sistema, ciérralo. En PowerShell, arranca el servidor con las funciones de nube desactivadas:
+
+   ```powershell
+   $env:OLLAMA_NO_CLOUD = '1'
+   ollama serve
+   ```
+
+3. En otra ventana de PowerShell, desde la carpeta del proyecto:
+
+   ```powershell
+   ollama pull qwen2.5:3b
+   python app.py
+   ```
+
+4. Abre el diario, importa un hilo y pulsa **Proponer ficha con IA**. Revisa las citas y corrige la propuesta antes de guardarla o publicarla.
+
+La descarga inicial del modelo y la importación desde GitHub requieren conexión a Internet. La generación de fichas se ejecuta en el equipo mediante Ollama en `127.0.0.1:11434` y no requiere clave API. Para usar otro modelo local con salida JSON, descárgalo y configura `DIARIO_AI_MODEL` antes de arrancar la aplicación.
 
 Dos casos para la prueba manual:
 
