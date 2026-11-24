@@ -1,0 +1,32 @@
+[
+  {
+    "tipo": "pull_request",
+    "numero": 1,
+    "titulo": "Guardar fechas en UTC",
+    "mensajes": [
+      "Propongo normalizar las fechas a UTC para comparar registros de distintas zonas horarias.",
+      "Aprobado. Guardaremos las fechas en UTC y las convertiremos al mostrarlas."
+    ],
+    "estado_esperado": "confirmada"
+  },
+  {
+    "tipo": "issue",
+    "numero": 2,
+    "titulo": "Conservar el campo codigo_antiguo",
+    "mensajes": [
+      "La importación de archivos históricos sigue leyendo codigo_antiguo.",
+      "Acordamos conservar el campo mientras siga activa esa importación."
+    ],
+    "estado_esperado": "confirmada"
+  },
+  {
+    "tipo": "issue",
+    "numero": 3,
+    "titulo": "Evaluar búsqueda de texto completo",
+    "mensajes": [
+      "Podríamos activar la búsqueda de texto completo para los títulos.",
+      "Antes de decidir, midamos la relevancia con consultas reales."
+    ],
+    "estado_esperado": "pendiente"
+  }
+]
