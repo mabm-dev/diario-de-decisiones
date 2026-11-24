@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diario de decisiones</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; background: #f7f5ef; color: #202720; }
+  body { max-width: 52rem; margin: 3rem auto; padding: 0 1rem; }
+  h1 { font-family: Georgia, serif; font-size: clamp(2rem, 6vw, 3.5rem); margin-bottom: .5rem; }
+  section { margin-top: 2rem; }
+  article { background: #fff; border: 1px solid #dddcd0; border-radius: .75rem; padding: 1.2rem; margin-bottom: 1rem; overflow-wrap: anywhere; }
+  article h3 { margin-top: 0; }
+  label { display: block; margin: .7rem 0; }
+  input, textarea, select, button { font: inherit; }
+  input, textarea, select { border: 1px solid #787f78; border-radius: .3rem; padding: .4rem; }
+  input, textarea { box-sizing: border-box; display: block; width: 100%; }
+  button { color: white; background: #23523e; border: 0; border-radius: .35rem; padding: .5rem .8rem; margin: .3rem .5rem .3rem 0; cursor: pointer; }
+  summary { cursor: pointer; }
+  #feedback { min-height: 1.5em; }
+</style>
+<main>
+  <h1>Diario de decisiones</h1>
+  <button id="load" type="button">Cargar conversaciones de demo</button>
+  <p id="feedback" role="status"></p>
+  <section aria-labelledby="review-heading">
+    <h2 id="review-heading">Por revisar</h2>
+    <div id="drafts"></div>
+  </section>
+  <section aria-labelledby="published-heading">
+    <h2 id="published-heading">Publicadas</h2>
+    <label>Buscar decisiones publicadas <input id="search" type="search"></label>
+    <div id="published"></div>
+  </section>
+</main>
+<script src="/app.js" defer></script>
+</html>
