@@ -1,6 +1,7 @@
 const feedback = document.querySelector("#feedback");
 const search = document.querySelector("#search");
 const load = document.querySelector("#load");
+const importForm = document.querySelector("#import");
 let publishedCards = [];
 
 function element(tag, text) {
@@ -9,23 +10,55 @@ function element(tag, text) {
   return node;
 }
 
-async function request(method, data) {
+async function request(method, data, path = "/api/cards") {
   const options = { method };
   if (data) {
     options.headers = { "Content-Type": "application/json" };
     options.body = JSON.stringify(data);
   }
-  const response = await fetch("/api/cards", options);
+  const response = await fetch(path, options);
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
   return result;
 }
 
+function githubLink(url, label) {
+  const link = element("a", label);
+  const target = new URL(url);
+  if (target.origin === "https://github.com") link.href = target.href;
+  return link;
+}
+
+function showEvidence(container, evidence) {
+  container.replaceChildren();
+  if (!evidence.length) return;
+  container.append(element("p", "Mensajes citados"));
+  const list = element("ul", "");
+  evidence.forEach((url, index) => {
+    const item = element("li", "");
+    item.append(githubLink(url, `Abrir fuente ${index + 1} en GitHub`));
+    list.append(item);
+  });
+  container.append(list);
+}
+
 function sourceDetails(source) {
   const details = element("details", "");
-  details.append(element("summary", `Conversación de demo · ${source.tipo} #${source.numero}`));
+  const label = source.url ? "Conversación de GitHub" : "Conversación de demo";
+  details.append(element("summary", `${label} · ${source.tipo} #${source.numero}`));
+  if (source.url) details.append(githubLink(source.url, "Abrir hilo original"));
   const messages = element("ol", "");
-  for (const message of source.mensajes) messages.append(element("li", message));
+  for (const message of source.mensajes) {
+    if (typeof message === "string") {
+      messages.append(element("li", message));
+      continue;
+    }
+    const item = element("li", "");
+    item.append(githubLink(message.url, message.author || "GitHub"));
+    if (message.event) item.append(document.createTextNode(` · ${message.event}`));
+    if (message.text) item.append(element("p", message.text));
+    messages.append(item);
+  }
   details.append(messages);
   return details;
 }
@@ -62,20 +95,45 @@ function draftCard(card) {
   status.value = card.status;
   const saveButton = element("button", "Guardar borrador");
   const publishButton = element("button", "Publicar");
+  let evidence = card.evidence;
+  const citations = element("div", "");
+  showEvidence(citations, evidence);
   form.append(field("Decisión", title), field("Motivo", reason), field("Estado", status),
     saveButton, publishButton);
+  const generate = element("button", "Proponer ficha con IA");
+  if (card.source.url) {
+    generate.type = "button";
+    generate.addEventListener("click", async () => {
+      generate.disabled = saveButton.disabled = publishButton.disabled = true;
+      feedback.textContent = "Generando una propuesta…";
+      try {
+        const proposal = await request("POST", { id: card.id }, "/api/propose");
+        title.value = proposal.title;
+        reason.value = proposal.reason;
+        status.value = proposal.status;
+        evidence = proposal.evidence;
+        showEvidence(citations, evidence);
+        feedback.textContent = "Propuesta lista para revisar y guardar.";
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        generate.disabled = saveButton.disabled = publishButton.disabled = false;
+      }
+    });
+    form.append(generate);
+  }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const published = event.submitter === publishButton;
-    const data = { id: card.id, title: title.value, reason: reason.value, status: status.value, published };
-    saveButton.disabled = publishButton.disabled = true;
+    const data = { id: card.id, title: title.value, reason: reason.value, status: status.value, published, evidence };
+    generate.disabled = saveButton.disabled = publishButton.disabled = true;
     try {
       await save(data, published ? "Ficha publicada." : "Borrador guardado.");
     } finally {
-      saveButton.disabled = publishButton.disabled = false;
+      generate.disabled = saveButton.disabled = publishButton.disabled = false;
     }
   });
-  article.append(form, sourceDetails(card.source));
+  article.append(form, citations, sourceDetails(card.source));
   return article;
 }
 
@@ -86,7 +144,9 @@ function publishedCard(card) {
   edit.addEventListener("click", () => save({ ...card, published: false }, "Ficha devuelta a revisión."));
   article.append(element("h3", card.title), element("p", `Estado: ${card.status}`));
   if (card.reason) article.append(element("p", card.reason));
-  article.append(sourceDetails(card.source), edit);
+  const citations = element("div", "");
+  showEvidence(citations, card.evidence);
+  article.append(citations, sourceDetails(card.source), edit);
   return article;
 }
 
@@ -122,6 +182,24 @@ load.addEventListener("click", async () => {
     feedback.textContent = error.message;
   } finally {
     load.disabled = false;
+  }
+});
+
+importForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = document.querySelector("#github-url");
+  const button = importForm.querySelector("button");
+  button.disabled = true;
+  feedback.textContent = "Importando la conversación…";
+  try {
+    await request("POST", { url: input.value }, "/api/import");
+    await refresh();
+    input.value = "";
+    feedback.textContent = "Conversación importada.";
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 });
 

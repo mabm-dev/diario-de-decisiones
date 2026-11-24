@@ -30,4 +30,13 @@ Requiere Python 3.10 o posterior. Desde la carpeta del proyecto, ejecuta `python
 
 Carga las conversaciones de demo. Puedes consultar sus mensajes, editar y publicar fichas, y buscar las publicadas por título, motivo o estado. SQLite guarda los cambios entre ejecuciones. Cargar otra vez la demo conserva las fichas editadas.
 
-El prototipo usa las etiquetas del JSON para preparar las fichas de demo. La importación desde GitHub y la extracción con IA quedan pendientes. Laravel y MySQL siguen como tecnologías propuestas para el MVP completo.
+## Probar con conversaciones reales
+
+Pega la URL de un issue o PR público y pulsa **Importar de GitHub**. Se crea un borrador con el hilo y sus enlaces. En un PR se incluyen los comentarios de conversación, las revisiones y el evento de fusión cuando exista. Quedan fuera los comentarios sobre líneas del diff. Si vuelves a importar el mismo enlace, se actualiza la conversación y se conserva la ficha.
+
+Para habilitar **Proponer ficha con IA**, configura `OPENAI_API_KEY` en el entorno desde donde ejecutas `python app.py`. Puedes seleccionar otro modelo compatible con respuestas JSON mediante `DIARIO_AI_MODEL`. El predeterminado es `gpt-4.1-mini`. Al pulsar el botón se envía el texto público del hilo a OpenAI. La propuesta se aplica al formulario para que puedas revisar sus citas y corregirla antes de guardarla o publicarla.
+
+Dos casos para la prueba manual:
+
+- [Issue abierto sobre deshabilitar pull requests](https://github.com/cli/cli/issues/15093). Comprueba si la discusión contiene un acuerdo antes de aceptar el estado propuesto.
+- [PR fusionado que incorpora una evaluación de informes de errores](https://github.com/cli/cli/pull/15149). Comprueba que la ficha identifica el cambio adoptado y que sus enlaces respaldan lo que afirma.

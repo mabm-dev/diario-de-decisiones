@@ -20,6 +20,12 @@
 </style>
 <main>
   <h1>Diario de decisiones</h1>
+  <form id="import">
+    <label>Enlace a un issue o pull request público
+      <input id="github-url" type="url" placeholder="https://github.com/organización/repositorio/issues/1" required>
+    </label>
+    <button>Importar de GitHub</button>
+  </form>
   <button id="load" type="button">Cargar conversaciones de demo</button>
   <p id="feedback" role="status"></p>
   <section aria-labelledby="review-heading">
