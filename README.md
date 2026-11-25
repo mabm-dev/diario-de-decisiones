@@ -18,7 +18,7 @@ Una aplicación que recupera decisiones técnicas de issues y pull requests de G
 
 ## Tecnologías
 
-Python y SQLite para el prototipo, la API de GitHub para importar conversaciones y llama-swap para generar fichas con un modelo existente.
+Python y SQLite para el prototipo, la API de GitHub para importar conversaciones y Toreto para coordinar la generación de fichas con llama-swap.
 
 ## Caso para la demo
 
@@ -34,21 +34,19 @@ Carga las conversaciones de demo. Puedes consultar sus mensajes, editar y public
 
 Pega la URL de un issue o PR público y pulsa **Importar de GitHub**. Se crea un borrador con el hilo y sus enlaces. En un PR se incluyen los comentarios de conversación, las revisiones y el evento de fusión cuando exista. Quedan fuera los comentarios sobre líneas del diff. Si vuelves a importar el mismo enlace, se actualiza la conversación y se conserva la ficha.
 
-### Conectar un llama-swap existente
+### Usar el gestor de GPU de Toreto
 
-Indica la URL base de tu instancia de llama-swap y el identificador de un modelo local que ya tengas configurado. La URL debe permitir consultar `GET /running`.
+El diario requiere una instancia de Toreto con la ruta autenticada `POST /cerebro/diario/ficha`.
+Configura la URL base del panel y su token de API en el entorno del diario.
 
 ```powershell
-$env:DIARIO_LLAMA_SWAP_URL = '<URL base de llama-swap sin /v1>'
-$env:DIARIO_AI_MODEL = '<identificador del modelo existente>'
+$env:DIARIO_TORETO_URL = '<URL base del panel de Toreto>'
 python app.py
 ```
 
-Si tu servidor requiere autenticación, facilita el token al proceso mediante `DIARIO_LLAMA_SWAP_API_KEY`.
+Proporciona el token mediante `DIARIO_TORETO_TOKEN`. Al pulsar **Proponer ficha con IA**, comprueba en el panel que la torre está libre y confirma que autorizas la carga de Gemma.
 
-Al pulsar **Proponer ficha con IA**, comprueba en tu panel que la torre está libre y confirma que autorizas la carga. El diario consulta `/running` y cancela si hay modelos activos en llama-swap o si no puede verificar el estado.
-
-La comprobación refleja el estado de llama-swap en el momento de la consulta. Usa el panel para comprobar también los modelos gestionados por otros servicios y la RAM y VRAM disponibles. La solicitud a `/v1/chat/completions` puede cargar el modelo elegido y requiere que su servidor admita respuestas JSON. La importación desde GitHub requiere conexión a Internet.
+Toreto mantiene el turno de GPU durante toda la petición, comprueba que llama-swap no tenga modelos activos y solicita `google/gemma-4-12b-qat`. Si el turno está ocupado, rechaza la ficha. El diario no se conecta directamente a llama-swap. Los trabajos lanzados por fuera de Toreto requieren que compruebes aparte qué está en marcha. La importación desde GitHub requiere Internet.
 
 Dos casos para la prueba manual:
 
