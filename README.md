@@ -18,7 +18,7 @@ Una aplicación que recupera decisiones técnicas de issues y pull requests de G
 
 ## Tecnologías
 
-Python y SQLite para el prototipo, la API de GitHub para importar conversaciones y Ollama para generar fichas en el equipo.
+Python y SQLite para el prototipo, la API de GitHub para importar conversaciones y llama-swap para generar fichas con un modelo existente.
 
 ## Caso para la demo
 
@@ -34,26 +34,21 @@ Carga las conversaciones de demo. Puedes consultar sus mensajes, editar y public
 
 Pega la URL de un issue o PR público y pulsa **Importar de GitHub**. Se crea un borrador con el hilo y sus enlaces. En un PR se incluyen los comentarios de conversación, las revisiones y el evento de fusión cuando exista. Quedan fuera los comentarios sobre líneas del diff. Si vuelves a importar el mismo enlace, se actualiza la conversación y se conserva la ficha.
 
-### Activar la IA local en Windows
+### Conectar un llama-swap existente
 
-1. Instala [Ollama para Windows](https://ollama.com/download/windows).
-2. Si Ollama se abrió en la bandeja del sistema, ciérralo. En PowerShell, arranca el servidor con las funciones de nube desactivadas:
+Indica la URL base de tu instancia de llama-swap y el identificador de un modelo local que ya tengas configurado. La URL debe permitir consultar `GET /running`.
 
-   ```powershell
-   $env:OLLAMA_NO_CLOUD = '1'
-   ollama serve
-   ```
+```powershell
+$env:DIARIO_LLAMA_SWAP_URL = '<URL base de llama-swap sin /v1>'
+$env:DIARIO_AI_MODEL = '<identificador del modelo existente>'
+python app.py
+```
 
-3. En otra ventana de PowerShell, desde la carpeta del proyecto:
+Si tu servidor requiere autenticación, facilita el token al proceso mediante `DIARIO_LLAMA_SWAP_API_KEY`.
 
-   ```powershell
-   ollama pull qwen2.5:3b
-   python app.py
-   ```
+Al pulsar **Proponer ficha con IA**, comprueba en tu panel que la torre está libre y confirma que autorizas la carga. El diario consulta `/running` y cancela si hay modelos activos en llama-swap o si no puede verificar el estado.
 
-4. Abre el diario, importa un hilo y pulsa **Proponer ficha con IA**. Revisa las citas y corrige la propuesta antes de guardarla o publicarla.
-
-La descarga inicial del modelo y la importación desde GitHub requieren conexión a Internet. La generación de fichas se ejecuta en el equipo mediante Ollama en `127.0.0.1:11434` y no requiere clave API. Para usar otro modelo local con salida JSON, descárgalo y configura `DIARIO_AI_MODEL` antes de arrancar la aplicación.
+La comprobación refleja el estado de llama-swap en el momento de la consulta. Usa el panel para comprobar también los modelos gestionados por otros servicios y la RAM y VRAM disponibles. La solicitud a `/v1/chat/completions` puede cargar el modelo elegido y requiere que su servidor admita respuestas JSON. La importación desde GitHub requiere conexión a Internet.
 
 Dos casos para la prueba manual:
 

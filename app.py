@@ -97,6 +97,9 @@ def application(environ, start_response):
                 return reply({"id": card_id})
 
             card_id = data.get("id")
+            if data.get("allow_model_load") is not True:
+                return reply({"error": "Confirma que la torre está libre y autorizas cargar el modelo."},
+                             "400 Bad Request")
             if type(card_id) is not int or not 0 < card_id < 2**63:
                 raise ValueError("El identificador de ficha no es válido.")
             with closing(connect()) as database:

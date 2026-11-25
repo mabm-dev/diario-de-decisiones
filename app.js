@@ -104,10 +104,11 @@ function draftCard(card) {
   if (card.source.url) {
     generate.type = "button";
     generate.addEventListener("click", async () => {
+      if (!window.confirm("Comprueba en el panel que la torre está libre y tiene RAM y VRAM disponibles. ¿Autorizas cargar el modelo para esta ficha?")) return;
       generate.disabled = saveButton.disabled = publishButton.disabled = true;
       feedback.textContent = "Generando una propuesta…";
       try {
-        const proposal = await request("POST", { id: card.id }, "/api/propose");
+        const proposal = await request("POST", { id: card.id, allow_model_load: true }, "/api/propose");
         title.value = proposal.title;
         reason.value = proposal.reason;
         status.value = proposal.status;
