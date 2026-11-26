@@ -1,0 +1,83 @@
+name: Release portable Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Download WebView2 SDK and build portable desktop bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdkZip = Join-Path $env:RUNNER_TEMP 'webview2.zip'
+          $sdkDir = Join-Path $env:RUNNER_TEMP 'webview2-sdk'
+          Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.1661.34' -OutFile $sdkZip
+          Expand-Archive -LiteralPath $sdkZip -DestinationPath $sdkDir -Force
+          ./desktop/compilar.ps1 -WebView2SdkPath $sdkDir -OutputPath 'desktop/dist' -BundleApp
+
+      - name: Bundle embedded Python 3.12 for zero-install portability
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pyZip = Join-Path $env:RUNNER_TEMP 'python-embed.zip'
+          $pyDir = 'desktop/dist/python'
+          Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip' -OutFile $pyZip
+          Expand-Archive -LiteralPath $pyZip -DestinationPath $pyDir -Force
+          $pth = Get-ChildItem -Path $pyDir -Filter 'python*._pth' | Select-Object -First 1
+          Add-Content -LiteralPath $pth.FullName -Value '..'
+          & "$pyDir/python.exe" -c "import sqlite3, app, integrations; print('Embedded Python OK:', sqlite3.sqlite_version)"
+          & "$pyDir/python.exe" -m unittest discover -s tests -v
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Compress-Archive -Path 'desktop/dist/*' -DestinationPath 'diario-de-decisiones-windows-x64-portable.zip' -Force
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: diario-de-decisiones-windows-x64-portable
+          path: diario-de-decisiones-windows-x64-portable.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $notes = @'
+          ## Diario de decisiones __TAG__ (Portable Windows x64 + Servidor)
+
+          ### Uso portable en Windows (sin instalar Python)
+          1. Descarga y extrae `diario-de-decisiones-windows-x64-portable.zip`.
+          2. Opcionalmente copia `.env.example` a `.env` para configurar `DIARIO_TORETO_URL`/`DIARIO_TORETO_TOKEN`, `OPENAI_API_KEY`, `GITHUB_TOKEN` o `DIARIO_SERVER_URL`.
+          3. Abre **Diario de decisiones.exe**:
+             - **Modo local**: arranca con el Python 3.12 embebido y guarda los datos en `diario.sqlite3` dentro de la misma carpeta.
+             - **Modo servidor**: define `DIARIO_SERVER_URL=https://tu-servidor` en `.env` (o ejecuta `"Diario de decisiones.exe" --url https://tu-servidor`).
+
+          ### Despliegue en servidor
+          Consulta el `README.md` para levantar el contenedor con `docker compose up -d` o `python app.py --host 0.0.0.0`.
+          '@.Replace('__TAG__', $tag)
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
+          gh release create $tag diario-de-decisiones-windows-x64-portable.zip --title "Diario de decisiones $tag" --notes-file $notesFile

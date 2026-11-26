@@ -61,12 +61,12 @@ Incluye el endpoint `/health` (sin autenticación) para *healthchecks* de Docker
 
 ### 4. Aplicación de escritorio portable para Windows
 
-El código de la ventana WebView2 está en [desktop/](desktop/) y funciona en dos modos:
+El código de la ventana WebView2 está en [desktop/](desktop/) y las [Releases de GitHub](https://github.com/mabm-dev/diario-de-decisiones/releases) publican automáticamente el paquete `diario-de-decisiones-windows-x64-portable.zip` (con `Diario de decisiones.exe`, las DLL de WebView2, los archivos de la app y **Python 3.12 embebido**, sin instalar nada). Funciona en dos modos:
 
-- **Modo local portable**: coloca `Diario de decisiones.exe` junto a `app.py` (o usa `-BundleApp` al compilar). Detecta automáticamente `app.py`, Python en una carpeta `python\python.exe` junto al ejecutable o en el `PATH` del sistema, y lee `.env` (manteniendo además compatibilidad con el token DPAPI previo si existe).
-- **Modo cliente hacia el servidor**: ejecuta `Diario de decisiones.exe --url https://tu-servidor` o define `DIARIO_SERVER_URL` en el `.env` junto al ejecutable. En este modo no necesita Python en el portátil.
+- **Modo local portable**: descomprime el ZIP y abre `Diario de decisiones.exe`. Detecta automáticamente `app.py`, el Python embebido (`python\python.exe`) o el del sistema, y lee `.env` (manteniendo compatibilidad con el token DPAPI previo si existe).
+- **Modo cliente hacia el servidor**: ejecuta `Diario de decisiones.exe --url https://tu-servidor` o define `DIARIO_SERVER_URL` en el `.env` junto al ejecutable.
 
-Para compilar una carpeta portable lista para comprimir y mover entre equipos:
+Para compilar localmente una carpeta portable:
 
 ```powershell
 desktop/compilar.ps1 -WebView2SdkPath "<ruta-sdk-webview2>" -BundleApp
