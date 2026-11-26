@@ -423,6 +423,14 @@ public partial class MainWindow : Window
             };
             TagsBox.Text = string.Join(", ", card.Tags);
 
+            ManualRepoPanel.Visibility = card.Source.IsManual ? Visibility.Visible : Visibility.Collapsed;
+            ManualRepoBox.Text = card.Source.IsManual ? card.RepoLabel : "";
+            ManualLinkAddPanel.Visibility = card.Source.IsManual ? Visibility.Visible : Visibility.Collapsed;
+            ManualLinkBox.Text = "";
+
+            PopulateSupersededByCombo(card);
+            UpdateSupersededPanelVisibility();
+
             SaveDraftButton.Visibility = card.Published ? Visibility.Collapsed : Visibility.Visible;
             PublishButton.Content = card.Published ? "Guardar cambios (Ctrl+S)" : "Publicar";
             UnpublishButton.Visibility = card.Published ? Visibility.Visible : Visibility.Collapsed;
@@ -449,9 +457,76 @@ public partial class MainWindow : Window
         }
     }
 
+    private void PopulateSupersededByCombo(DecisionCard current)
+    {
+        SupersededByCombo.Items.Clear();
+        SupersededByCombo.Items.Add(new ComboBoxItem { Content = "(Ninguna)", Tag = null });
+        int selectedIndex = 0;
+        foreach (var candidate in _cards.Where(c => c.Id != current.Id).OrderByDescending(c => c.Id))
+        {
+            var idx = SupersededByCombo.Items.Add(new ComboBoxItem
+            {
+                Content = $"#{candidate.Id} · {candidate.Title}",
+                Tag = candidate.Id,
+            });
+            if (current.SupersededBy == candidate.Id)
+                selectedIndex = idx;
+        }
+        SupersededByCombo.SelectedIndex = selectedIndex;
+    }
+
+    private void UpdateSupersededPanelVisibility()
+    {
+        var selectedStatus = (CardStatusCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString();
+        SupersededByPanel.Visibility = selectedStatus == "obsoleta" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void CardStatusCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateSupersededPanelVisibility();
+        FormField_Changed(sender, e);
+    }
+
+    private async void JumpSupersededButton_Click(object sender, RoutedEventArgs e)
+    {
+        var targetId = (SupersededByCombo.SelectedItem as ComboBoxItem)?.Tag as int?;
+        if (!targetId.HasValue)
+            return;
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
+        var target = _cards.FirstOrDefault(c => c.Id == targetId.Value);
+        if (target == null)
+        {
+            SetStatus($"No se encontró la ficha #{targetId.Value}.");
+            return;
+        }
+        StageFilterCombo.SelectedIndex = 0;
+        StatusFilterCombo.SelectedIndex = 0;
+        RepoFilterCombo.SelectedIndex = 0;
+        SearchBox.Text = "";
+        ApplyFilters(target.Id);
+    }
+
+    private void AddManualLinkButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedCard?.Source.IsManual != true)
+            return;
+        var url = ManualLinkBox.Text.Trim();
+        if (!JournalStore.IsValidHttpUrl(url))
+        {
+            MessageBox.Show(this, "Introduce una URL válida que empiece por http:// o https://.", "Añadir referencia", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        ManualLinkBox.Text = "";
+        SetEvidenceUrl(url, true);
+    }
+
     private void RenderEvidencePanel()
     {
         EvidenceLinksPanel.Children.Clear();
+        NoEvidenceText.Text = _selectedCard?.Source.IsManual == true
+            ? "Sin enlaces de referencia. Puedes añadir commits, documentos o conversaciones abajo."
+            : "Sin citas seleccionadas. Marca «Citar» en los mensajes del hilo de abajo.";
         NoEvidenceText.Visibility = _editingEvidence.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         for (int i = 0; i < _editingEvidence.Count; i++)
@@ -459,7 +534,7 @@ public partial class MainWindow : Window
             var url = _editingEvidence[i];
             var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
 
-            if (_selectedCard?.Source.IsGitHub == true)
+            if (_selectedCard?.Source.IsGitHub == true || _selectedCard?.Source.IsManual == true)
             {
                 var removeBtn = new Button
                 {
@@ -649,6 +724,14 @@ public partial class MainWindow : Window
         if (publishedOverride.HasValue)
             _selectedCard.Published = publishedOverride.Value;
         _selectedCard.Tags = JournalStore.ParseTags(TagsBox.Text);
+        var supersededId = (SupersededByCombo.SelectedItem as ComboBoxItem)?.Tag as int?;
+        _selectedCard.SupersededBy = status == "obsoleta" && supersededId != _selectedCard.Id ? supersededId : null;
+        if (_selectedCard.Source.IsManual)
+        {
+            var manualRepo = ManualRepoBox.Text.Trim();
+            _selectedCard.Source.Repo = string.IsNullOrEmpty(manualRepo) ? "manual" : manualRepo;
+            _selectedCard.Source.Title = title;
+        }
         _selectedCard.Evidence = new List<string>(_editingEvidence.Distinct());
         _selectedCard.UpdatedAt = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
         return true;
@@ -1111,7 +1194,7 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true)
             return;
 
-        File.WriteAllText(dialog.FileName, JournalStore.BuildAdrMarkdown(_selectedCard), Encoding.UTF8);
+        File.WriteAllText(dialog.FileName, JournalStore.BuildAdrMarkdown(_selectedCard, _cards), Encoding.UTF8);
         SetStatus($"ADR exportado: {dialog.FileName}");
     }
 
@@ -1134,7 +1217,7 @@ public partial class MainWindow : Window
         foreach (var card in published)
         {
             var target = Path.Combine(dialog.FolderName, JournalStore.BuildAdrFileName(card));
-            File.WriteAllText(target, JournalStore.BuildAdrMarkdown(card), Encoding.UTF8);
+            File.WriteAllText(target, JournalStore.BuildAdrMarkdown(card, _cards), Encoding.UTF8);
         }
         SetStatus($"Exportados {published.Count} archivos ADR (.md) en {dialog.FolderName}.");
     }

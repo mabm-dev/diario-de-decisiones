@@ -341,6 +341,7 @@ function downloadAdr(card) {
     `# ${card.id}. ${card.title}`,
     "",
     `- **Estado**: ${card.status}`,
+    ...(card.superseded_by ? [`- **Sustituida por**: #${card.superseded_by}`] : []),
     ...(card.source.repo ? [`- **Repositorio**: ${card.source.repo}`] : []),
     ...((card.tags || []).length ? [`- **Etiquetas**: ${card.tags.join(", ")}`] : []),
     ...(card.source.url ? [`- **Hilo original**: ${card.source.url}`] : []),
@@ -390,6 +391,9 @@ function publishedCard(card) {
   exportAdr.type = "button";
   exportAdr.addEventListener("click", () => downloadAdr(card));
   article.append(element("h3", card.title), statusBadge(card.status));
+  if (card.superseded_by) {
+    article.append(element("p", `Sustituida por la ficha #${card.superseded_by}`));
+  }
   if ((card.tags || []).length) {
     const tagWrap = element("div", "");
     for (const tag of card.tags) tagWrap.append(element("span", `#${tag}`, "tag-pill"));

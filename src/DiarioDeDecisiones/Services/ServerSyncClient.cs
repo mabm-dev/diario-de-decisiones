@@ -64,16 +64,19 @@ public sealed class ServerSyncClient
 
     public async Task SaveCardAsync(DecisionCard card, AppSettings settings, CancellationToken ct = default)
     {
-        var payload = new
+        var payload = new Dictionary<string, object?>
         {
-            id = card.Id,
-            title = card.Title,
-            reason = card.Reason,
-            status = card.Status,
-            published = card.Published,
-            tags = card.Tags,
-            evidence = card.Evidence,
+            ["id"] = card.Id,
+            ["title"] = card.Title,
+            ["reason"] = card.Reason,
+            ["status"] = card.Status,
+            ["published"] = card.Published,
+            ["tags"] = card.Tags,
+            ["superseded_by"] = card.Status == "obsoleta" ? card.SupersededBy : null,
+            ["evidence"] = card.Evidence,
         };
+        if (card.Source.IsManual)
+            payload["repo"] = card.Source.Repo;
         await SendAsync(HttpMethod.Put, "/api/cards", payload, settings, ct);
     }
 

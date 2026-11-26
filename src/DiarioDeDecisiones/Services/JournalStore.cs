@@ -199,6 +199,7 @@ public static class JournalStore
             {
                 Tipo = "manual",
                 Numero = nextId,
+                Uid = Guid.NewGuid().ToString("D"),
                 Repo = safeRepo,
                 Title = safeTitle,
                 Mensajes = new List<ThreadMessage>(),
@@ -250,6 +251,7 @@ public static class JournalStore
                         var validUrls = existing.Source.Mensajes.Select(m => m.Url).Where(u => !string.IsNullOrEmpty(u)).ToHashSet();
                         existing.Evidence = item.Evidence.Where(validUrls.Contains).Distinct().ToList();
                         existing.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
+                        existing.SupersededBy = item.Status == "obsoleta" && item.SupersededBy != existing.Id ? item.SupersededBy : null;
                         existing.UpdatedAt = incomingUpdated;
                     }
                 }
@@ -263,12 +265,21 @@ public static class JournalStore
                     var validUrls = item.Source.Mensajes.Select(m => m.Url).Where(u => !string.IsNullOrEmpty(u)).ToHashSet();
                     card.Evidence = item.Evidence.Where(validUrls.Contains).Distinct().ToList();
                     card.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
+                    card.SupersededBy = card.Status == "obsoleta" && item.SupersededBy != card.Id ? item.SupersededBy : null;
                     card.UpdatedAt = incomingUpdated;
                 }
             }
             else
             {
-                var existing = target.FirstOrDefault(c => !c.Source.IsGitHub && c.Id == item.Id);
+                var isManual = item.Source.IsManual;
+                if (isManual && string.IsNullOrWhiteSpace(item.Source.Uid))
+                    item.Source.Uid = Guid.NewGuid().ToString("D");
+
+                DecisionCard? existing = isManual
+                    ? target.FirstOrDefault(c => c.Source.IsManual &&
+                        string.Equals(c.Source.Uid, item.Source.Uid, StringComparison.OrdinalIgnoreCase))
+                    : target.FirstOrDefault(c => !c.Source.IsGitHub && !c.Source.IsManual && c.Id == item.Id);
+
                 if (existing != null)
                 {
                     if (IsNewerOrEqual(incomingUpdated, existing.UpdatedAt))
@@ -278,16 +289,32 @@ public static class JournalStore
                         existing.Status = NormalizeStatus(item.Status);
                         existing.Published = item.Published;
                         existing.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
-                        existing.Source = item.Source;
+                        existing.SupersededBy = existing.Status == "obsoleta" && item.SupersededBy != existing.Id ? item.SupersededBy : null;
+                        if (isManual)
+                        {
+                            existing.Evidence = item.Evidence.Where(IsValidHttpUrl).Distinct().ToList();
+                            existing.Source.Repo = string.IsNullOrWhiteSpace(item.Source.Repo) ? "manual" : item.Source.Repo.Trim();
+                            existing.Source.Title = existing.Title;
+                        }
+                        else
+                        {
+                            existing.Source = item.Source;
+                        }
                         existing.UpdatedAt = incomingUpdated;
                     }
                 }
                 else
                 {
-                    if (item.Id <= 0 || target.Any(c => c.Id == item.Id))
+                    if (isManual || item.Id <= 0 || target.Any(c => c.Id == item.Id))
                         item.Id = Math.Max(3, target.Select(c => c.Id).DefaultIfEmpty(0).Max()) + 1;
+                    if (isManual)
+                    {
+                        item.Source.Numero = item.Id;
+                        item.Evidence = item.Evidence.Where(IsValidHttpUrl).Distinct().ToList();
+                    }
                     item.Status = NormalizeStatus(item.Status);
                     item.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
+                    item.SupersededBy = item.Status == "obsoleta" && item.SupersededBy != item.Id ? item.SupersededBy : null;
                     item.UpdatedAt = incomingUpdated;
                     target.Add(item);
                 }
@@ -326,12 +353,26 @@ public static class JournalStore
             .ToList();
     }
 
-    public static string BuildAdrMarkdown(DecisionCard card)
+    public static bool IsValidHttpUrl(string? url)
+    {
+        return !string.IsNullOrWhiteSpace(url) &&
+               Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+               !string.IsNullOrEmpty(uri.Host);
+    }
+
+    public static string BuildAdrMarkdown(DecisionCard card, IEnumerable<DecisionCard>? allCards = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"# {card.Id}. {card.Title}");
         sb.AppendLine();
         sb.AppendLine($"- **Estado**: {card.Status}");
+        if (card.SupersededBy.HasValue)
+        {
+            var replacement = allCards?.FirstOrDefault(c => c.Id == card.SupersededBy.Value);
+            var label = replacement != null ? $"#{replacement.Id} ({replacement.Title})" : $"#{card.SupersededBy.Value}";
+            sb.AppendLine($"- **Sustituida por**: {label}");
+        }
         if (!string.IsNullOrWhiteSpace(card.Source.Repo))
             sb.AppendLine($"- **Repositorio**: {card.Source.Repo}");
         if (card.Tags.Count > 0)
@@ -383,6 +424,14 @@ public static class JournalStore
                 var validUrls = card.Source.Mensajes.Select(m => m.Url).Where(u => !string.IsNullOrEmpty(u)).ToHashSet();
                 card.Evidence = card.Evidence.Where(validUrls.Contains).Distinct().ToList();
             }
+            else if (card.Source.IsManual)
+            {
+                if (string.IsNullOrWhiteSpace(card.Source.Uid))
+                    card.Source.Uid = Guid.NewGuid().ToString("D");
+                card.Evidence = card.Evidence.Where(IsValidHttpUrl).Distinct().ToList();
+            }
+            if (card.Status != "obsoleta" || card.SupersededBy == card.Id)
+                card.SupersededBy = null;
         }
     }
 }

@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import threading
+import uuid
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -89,12 +90,15 @@ def _migrate_cards_table_if_needed(database):
             database.execute("ALTER TABLE cards ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
         if "tags" not in columns:
             database.execute("ALTER TABLE cards ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
+        if "superseded_by" not in columns:
+            database.execute("ALTER TABLE cards ADD COLUMN superseded_by INTEGER")
         return
 
     # Rebuild cards table to expand the status CHECK constraint cleanly while preserving foreign keys.
     source_expr = "source_snapshot" if "source_snapshot" in columns else "NULL"
     updated_expr = "updated_at" if "updated_at" in columns else "''"
     tags_expr = "tags" if "tags" in columns else "'[]'"
+    superseded_expr = "superseded_by" if "superseded_by" in columns else "NULL"
     database.execute("PRAGMA foreign_keys = OFF")
     database.execute("""
         CREATE TABLE cards_v4 (
@@ -105,12 +109,13 @@ def _migrate_cards_table_if_needed(database):
             published INTEGER NOT NULL DEFAULT 0,
             source_snapshot TEXT,
             updated_at TEXT NOT NULL DEFAULT '',
-            tags TEXT NOT NULL DEFAULT '[]'
+            tags TEXT NOT NULL DEFAULT '[]',
+            superseded_by INTEGER
         )
     """)
     database.execute(
-        f"INSERT INTO cards_v4 (id, title, reason, status, published, source_snapshot, updated_at, tags) "
-        f"SELECT id, title, reason, status, published, {source_expr}, {updated_expr}, {tags_expr} FROM cards"
+        f"INSERT INTO cards_v4 (id, title, reason, status, published, source_snapshot, updated_at, tags, superseded_by) "
+        f"SELECT id, title, reason, status, published, {source_expr}, {updated_expr}, {tags_expr}, {superseded_expr} FROM cards"
     )
     database.execute("DROP TABLE cards")
     database.execute("ALTER TABLE cards_v4 RENAME TO cards")
@@ -133,7 +138,8 @@ def init_db(db_path=None):
                         published INTEGER NOT NULL DEFAULT 0,
                         source_snapshot TEXT,
                         updated_at TEXT NOT NULL DEFAULT '',
-                        tags TEXT NOT NULL DEFAULT '[]'
+                        tags TEXT NOT NULL DEFAULT '[]',
+                        superseded_by INTEGER
                     )
                 """)
                 _migrate_cards_table_if_needed(database)
@@ -238,6 +244,16 @@ def _extract_repo_from_source(source):
     return ""
 
 
+def _valid_http_url(url):
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError:
+        return False
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
 def _fetch_cards(database):
     conversations = None
     rows = database.execute(
@@ -269,11 +285,15 @@ def _fetch_cards(database):
             repo = _extract_repo_from_source(card["source"])
             if repo:
                 card["source"]["repo"] = repo
-        message_urls = {
-            item["url"] for item in card["source"].get("mensajes", [])
-            if isinstance(item, dict) and item.get("url")
-        } if conversation else set()
-        card["evidence"] = [url for url in json.loads(card["evidence"] or "[]") if url in message_urls]
+        if conversation:
+            message_urls = {
+                item["url"] for item in card["source"].get("mensajes", [])
+                if isinstance(item, dict) and item.get("url")
+            }
+            card["evidence"] = [url for url in json.loads(card["evidence"] or "[]") if url in message_urls]
+        else:
+            manual_refs = card["source"].get("manual_evidence") or []
+            card["evidence"] = [url for url in manual_refs if _valid_http_url(url)]
         cards.append(card)
     return cards
 
@@ -335,9 +355,11 @@ def _create_manual_card(database, data):
     snapshot = {
         "tipo": "manual",
         "numero": card_id,
+        "uid": str(uuid.uuid4()),
         "repo": repo_label,
         "title": title.strip(),
         "mensajes": [],
+        "manual_evidence": [],
     }
     database.execute(
         "UPDATE cards SET source_snapshot = ? WHERE id = ?",
@@ -356,6 +378,24 @@ def _is_newer_timestamp(incoming, existing):
     return incoming_s >= existing_s
 
 
+def _find_manual_card_by_uid(database, uid):
+    if not isinstance(uid, str) or not uid.strip():
+        return None
+    target_uid = uid.strip().lower()
+    rows = database.execute(
+        "SELECT id, source_snapshot, updated_at FROM cards "
+        "WHERE source_snapshot IS NOT NULL AND id NOT IN (SELECT card_id FROM github_sources)"
+    )
+    for row in rows:
+        try:
+            snap = json.loads(row["source_snapshot"])
+        except (ValueError, TypeError):
+            continue
+        if isinstance(snap, dict) and str(snap.get("uid") or "").strip().lower() == target_uid:
+            return row
+    return None
+
+
 def _import_backup_cards(database, raw_cards):
     if not isinstance(raw_cards, list) or len(raw_cards) > 2000:
         raise ValueError("El archivo de copia no contiene una lista válida de fichas.")
@@ -370,6 +410,9 @@ def _import_backup_cards(database, raw_cards):
         source = item.get("source")
         evidence = item.get("evidence", [])
         tags = normalize_tags(item.get("tags", []))
+        superseded_by = item.get("superseded_by")
+        if superseded_by is not None and not _valid_card_id(superseded_by):
+            superseded_by = None
         updated_at = str(item.get("updated_at") or _utc_now())
         if (
             not isinstance(title, str) or not 0 < len(title.strip()) <= 200
@@ -405,9 +448,10 @@ def _import_backup_cards(database, raw_cards):
                         (serialized, card_id),
                     )
                 if _is_newer_timestamp(updated_at, existing["updated_at"]):
+                    safe_superseded = superseded_by if superseded_by != card_id else None
                     database.execute(
-                        "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ?, tags = ? WHERE id = ?",
-                        (title.strip(), reason.strip(), status, int(published), updated_at, tags_json, card_id),
+                        "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ?, tags = ?, superseded_by = ? WHERE id = ?",
+                        (title.strip(), reason.strip(), status, int(published), updated_at, tags_json, safe_superseded, card_id),
                     )
                     database.execute(
                         "UPDATE github_sources SET evidence = ? WHERE card_id = ?",
@@ -416,9 +460,9 @@ def _import_backup_cards(database, raw_cards):
             else:
                 demo_max = max(_load_demo_conversations(), default=0)
                 cursor = database.execute(
-                    "INSERT INTO cards(id, title, reason, status, published, updated_at, tags) "
-                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ? FROM cards",
-                    (demo_max, title.strip(), reason.strip(), status, int(published), updated_at, tags_json),
+                    "INSERT INTO cards(id, title, reason, status, published, updated_at, tags, superseded_by) "
+                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ?, ? FROM cards",
+                    (demo_max, title.strip(), reason.strip(), status, int(published), updated_at, tags_json, superseded_by),
                 )
                 card_id = cursor.lastrowid
                 database.execute(
@@ -426,35 +470,58 @@ def _import_backup_cards(database, raw_cards):
                     (card_id, identity, serialized, json.dumps(clean_evidence)),
                 )
         else:
-            numero = source.get("numero")
-            snapshot = json.dumps(source, ensure_ascii=False)
+            source_copy = dict(source)
+            is_manual = source_copy.get("tipo") == "manual" or bool(source_copy.get("uid"))
+            if is_manual:
+                if not source_copy.get("uid"):
+                    source_copy["uid"] = str(uuid.uuid4())
+                source_copy["manual_evidence"] = list(dict.fromkeys(
+                    u.strip() for u in evidence if _valid_http_url(u)
+                ))
+            snapshot = json.dumps(source_copy, ensure_ascii=False)
             existing = None
-            if _valid_card_id(numero):
-                existing = database.execute(
-                    "SELECT id, updated_at FROM cards WHERE id = ? "
-                    "AND id NOT IN (SELECT card_id FROM github_sources)",
-                    (numero,),
-                ).fetchone()
+            if is_manual:
+                existing = _find_manual_card_by_uid(database, source_copy["uid"])
+            else:
+                numero = source_copy.get("numero")
+                if _valid_card_id(numero):
+                    existing = database.execute(
+                        "SELECT id, updated_at FROM cards WHERE id = ? "
+                        "AND id NOT IN (SELECT card_id FROM github_sources)",
+                        (numero,),
+                    ).fetchone()
             if existing:
                 if _is_newer_timestamp(updated_at, existing["updated_at"]):
+                    safe_superseded = superseded_by if superseded_by != existing["id"] else None
                     database.execute(
                         "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, "
-                        "source_snapshot = ?, updated_at = ?, tags = ? WHERE id = ?",
-                        (title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json, existing["id"]),
+                        "source_snapshot = ?, updated_at = ?, tags = ?, superseded_by = ? WHERE id = ?",
+                        (title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json, safe_superseded, existing["id"]),
                     )
-            elif _valid_card_id(numero) and not database.execute("SELECT 1 FROM cards WHERE id = ?", (numero,)).fetchone():
+            elif (
+                not is_manual
+                and _valid_card_id(source_copy.get("numero"))
+                and not database.execute("SELECT 1 FROM cards WHERE id = ?", (source_copy["numero"],)).fetchone()
+            ):
                 database.execute(
-                    "INSERT INTO cards(id, title, reason, status, published, source_snapshot, updated_at, tags) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (numero, title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json),
+                    "INSERT INTO cards(id, title, reason, status, published, source_snapshot, updated_at, tags, superseded_by) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (source_copy["numero"], title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json, superseded_by),
                 )
             else:
                 demo_max = max(_load_demo_conversations(), default=0)
-                database.execute(
-                    "INSERT INTO cards(id, title, reason, status, published, source_snapshot, updated_at, tags) "
-                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ?, ? FROM cards",
-                    (demo_max, title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json),
+                cursor = database.execute(
+                    "INSERT INTO cards(id, title, reason, status, published, source_snapshot, updated_at, tags, superseded_by) "
+                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ?, ?, ? FROM cards",
+                    (demo_max, title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json, superseded_by),
                 )
+                if is_manual:
+                    new_id = cursor.lastrowid
+                    source_copy["numero"] = new_id
+                    database.execute(
+                        "UPDATE cards SET source_snapshot = ? WHERE id = ?",
+                        (json.dumps(source_copy, ensure_ascii=False), new_id),
+                    )
         imported += 1
     return imported
 
@@ -604,6 +671,14 @@ def application(environ, start_response):
                     data[key] for key in ("id", "title", "reason", "status", "published")
                 )
                 tags = normalize_tags(data.get("tags")) if "tags" in data else None
+                has_superseded = "superseded_by" in data
+                superseded_by = data.get("superseded_by") if has_superseded else None
+                if has_superseded and superseded_by is not None:
+                    if not _valid_card_id(superseded_by) or superseded_by == card_id:
+                        raise ValueError
+                repo_update = data.get("repo") if "repo" in data else None
+                if repo_update is not None and (not isinstance(repo_update, str) or len(repo_update.strip()) > 100):
+                    raise ValueError
                 if (
                     not _valid_card_id(card_id) or not isinstance(title, str)
                     or not 0 < len(title.strip()) <= 200 or not isinstance(reason, str)
@@ -613,32 +688,62 @@ def application(environ, start_response):
                     raise ValueError
             except (TypeError, KeyError, ValueError):
                 return reply({"error": "Los datos de la ficha no son válidos."}, "400 Bad Request")
+
+            source = database.execute(
+                "SELECT conversation FROM github_sources WHERE card_id = ?", (card_id,)
+            ).fetchone()
+            snap_row = database.execute(
+                "SELECT source_snapshot FROM cards WHERE id = ?", (card_id,)
+            ).fetchone()
+            if not snap_row:
+                return reply({"error": "Ficha desconocida."}, "404 Not Found")
+
+            snapshot_obj = json.loads(snap_row["source_snapshot"]) if snap_row["source_snapshot"] else None
+            is_manual_card = source is None and isinstance(snapshot_obj, dict) and snapshot_obj.get("tipo") == "manual"
+            snapshot_dirty = False
+
             if "evidence" in data:
                 evidence = data["evidence"]
-                source = database.execute(
-                    "SELECT conversation FROM github_sources WHERE card_id = ?", (card_id,)
-                ).fetchone()
-                valid_urls = {item["url"] for item in json.loads(source["conversation"])["mensajes"]} if source else set()
-                if not isinstance(evidence, list) or any(
-                    not isinstance(url, str) or url not in valid_urls for url in evidence
-                ):
-                    return reply({"error": "La evidencia debe pertenecer al hilo importado."}, "400 Bad Request")
-                database.execute(
-                    "UPDATE github_sources SET evidence = ? WHERE card_id = ?",
-                    (json.dumps(list(dict.fromkeys(evidence))), card_id),
-                )
+                if source:
+                    valid_urls = {item["url"] for item in json.loads(source["conversation"])["mensajes"]}
+                    if not isinstance(evidence, list) or any(
+                        not isinstance(url, str) or url not in valid_urls for url in evidence
+                    ):
+                        return reply({"error": "La evidencia debe pertenecer al hilo importado."}, "400 Bad Request")
+                    database.execute(
+                        "UPDATE github_sources SET evidence = ? WHERE card_id = ?",
+                        (json.dumps(list(dict.fromkeys(evidence))), card_id),
+                    )
+                elif is_manual_card:
+                    if not isinstance(evidence, list) or any(not _valid_http_url(url) for url in evidence):
+                        return reply({"error": "Las referencias deben ser enlaces HTTP/HTTPS válidos."}, "400 Bad Request")
+                    snapshot_obj["manual_evidence"] = list(dict.fromkeys(u.strip() for u in evidence))
+                    snapshot_dirty = True
+                else:
+                    if not isinstance(evidence, list) or len(evidence) > 0:
+                        return reply({"error": "La evidencia debe pertenecer al hilo importado."}, "400 Bad Request")
+
+            if is_manual_card and repo_update is not None:
+                snapshot_obj["repo"] = repo_update.strip() or "manual"
+                snapshot_obj["title"] = title.strip()
+                snapshot_dirty = True
+
+            fields = ["title = ?", "reason = ?", "status = ?", "published = ?", "updated_at = ?"]
+            params = [title.strip(), reason.strip(), status, published, _utc_now()]
             if tags is not None:
-                result = database.execute(
-                    "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ?, tags = ? WHERE id = ?",
-                    (title.strip(), reason.strip(), status, published, _utc_now(), json.dumps(tags, ensure_ascii=False), card_id),
-                )
-            else:
-                result = database.execute(
-                    "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ? WHERE id = ?",
-                    (title.strip(), reason.strip(), status, published, _utc_now(), card_id),
-                )
-            if not result.rowcount:
-                return reply({"error": "Ficha desconocida."}, "404 Not Found")
+                fields.append("tags = ?")
+                params.append(json.dumps(tags, ensure_ascii=False))
+            if has_superseded:
+                fields.append("superseded_by = ?")
+                params.append(superseded_by if status == "obsoleta" else None)
+            elif status != "obsoleta":
+                fields.append("superseded_by = NULL")
+            if snapshot_dirty:
+                fields.append("source_snapshot = ?")
+                params.append(json.dumps(snapshot_obj, ensure_ascii=False))
+            params.append(card_id)
+
+            database.execute(f"UPDATE cards SET {', '.join(fields)} WHERE id = ?", params)
             return reply({"saved": True})
 
         if method == "DELETE":

@@ -204,5 +204,37 @@ Test("JournalStore supports manual cards, obsoleta status, and timestamp-aware m
     Assert(manual.Title == "SQLite reemplazado" && manual.Tags.Contains("migracion"), "Newer card should win merge");
 });
 
+Test("Manual cards with same numeric ID but distinct UID never collide on merge, and ADR includes SupersededBy", () =>
+{
+    var laptopCards = new List<DecisionCard>();
+    var localManual = JournalStore.CreateManualCard(laptopCards, "Decisión del portátil", "mabm-dev/eliminity");
+    localManual.Evidence = new List<string> { "https://docs.example.com/spec" };
+
+    var serverManual = new DecisionCard
+    {
+        Id = localManual.Id, // Mismo ID numérico por creación offline paralela
+        Title = "Decisión del servidor",
+        Status = "confirmada",
+        Published = true,
+        UpdatedAt = "2026-11-29T10:00:00Z",
+        Source = new ThreadSource
+        {
+            Tipo = "manual",
+            Numero = localManual.Id,
+            Uid = Guid.NewGuid().ToString("D"),
+            Repo = "mabm-dev/toreto",
+            Title = "Decisión del servidor",
+        },
+    };
+
+    JournalStore.MergeCards(laptopCards, new[] { serverManual });
+    Assert(laptopCards.Count == 2, "Distinct manual UIDs must both survive merge");
+
+    localManual.Status = "obsoleta";
+    localManual.SupersededBy = laptopCards[1].Id;
+    var md = JournalStore.BuildAdrMarkdown(localManual, laptopCards);
+    Assert(md.Contains($"- **Sustituida por**: #{laptopCards[1].Id} (Decisión del servidor)"), "ADR missing superseded_by");
+});
+
 Console.WriteLine($"C# tests: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

@@ -42,6 +42,9 @@ public sealed class DecisionCard
     [JsonPropertyName("tags")]
     public List<string> Tags { get; set; } = new();
 
+    [JsonPropertyName("superseded_by")]
+    public int? SupersededBy { get; set; }
+
     [JsonPropertyName("source")]
     public ThreadSource Source { get; set; } = new();
 
@@ -78,6 +81,9 @@ public sealed class ThreadSource
     [JsonPropertyName("numero")]
     public int Numero { get; set; }
 
+    [JsonPropertyName("uid")]
+    public string Uid { get; set; } = "";
+
     [JsonPropertyName("repo")]
     public string Repo { get; set; } = "";
 
@@ -102,6 +108,9 @@ public sealed class ThreadSource
 
     [JsonIgnore]
     public bool IsGitHub => !string.IsNullOrWhiteSpace(Url);
+
+    [JsonIgnore]
+    public bool IsManual => !IsGitHub && (Tipo == "manual" || !string.IsNullOrWhiteSpace(Uid));
 
     [JsonIgnore]
     public string DisplayTitle => !string.IsNullOrWhiteSpace(Title) ? Title : (LegacyTitle ?? "");

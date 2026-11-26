@@ -496,6 +496,64 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(cards[0]["title"], "Versión más nueva")
         self.assertEqual(cards[0]["tags"], ["v2"])
 
+    def test_manual_uid_avoids_sync_collision_and_supports_refs_and_superseded_by(self):
+        # Crear ficha manual A en el servidor
+        code, c1 = self.request("POST", "/api/cards/new", {
+            "title": "Decisión del servidor",
+            "repo": "mabm-dev/toreto",
+        })
+        self.assertEqual(code, 200)
+        id1 = c1["id"]
+
+        # Importar copia con otra ficha manual B que tiene el MISMO id/numero pero distinto uid
+        backup = {
+            "version": 1,
+            "cards": [{
+                "id": id1,
+                "title": "Decisión creada offline en portátil",
+                "reason": "Acuerdo local",
+                "status": "confirmada",
+                "published": True,
+                "tags": ["portatil"],
+                "updated_at": "2026-11-28T10:00:00Z",
+                "evidence": ["https://docs.example.com/adr-1"],
+                "source": {
+                    "tipo": "manual",
+                    "numero": id1,
+                    "uid": "11111111-2222-3333-4444-555555555555",
+                    "repo": "mabm-dev/eliminity",
+                    "title": "Decisión creada offline en portátil",
+                    "mensajes": [],
+                },
+            }],
+        }
+        code, _ = self.request("POST", "/api/import-backup", backup)
+        self.assertEqual(code, 200)
+
+        code, cards = self.request("GET", "/api/cards")
+        self.assertEqual(len(cards), 2)
+        laptop_card = next(c for c in cards if c["source"].get("uid") == "11111111-2222-3333-4444-555555555555")
+        self.assertEqual(laptop_card["evidence"], ["https://docs.example.com/adr-1"])
+
+        # Marcar ficha 1 como obsoleta sustituida por laptop_card, editando repo y referencia manual
+        code, _ = self.request("PUT", "/api/cards", {
+            "id": id1,
+            "title": "Decisión del servidor (antigua)",
+            "reason": "Sustituida por acuerdo posterior",
+            "status": "obsoleta",
+            "published": True,
+            "repo": "mabm-dev/diario",
+            "superseded_by": laptop_card["id"],
+            "evidence": ["https://github.com/mabm-dev/diario-de-decisiones"],
+        })
+        self.assertEqual(code, 200)
+
+        code, cards = self.request("GET", "/api/cards")
+        server_card = next(c for c in cards if c["id"] == id1)
+        self.assertEqual(server_card["superseded_by"], laptop_card["id"])
+        self.assertEqual(server_card["source"]["repo"], "mabm-dev/diario")
+        self.assertEqual(server_card["evidence"], ["https://github.com/mabm-dev/diario-de-decisiones"])
+
 
 if __name__ == "__main__":
     unittest.main()

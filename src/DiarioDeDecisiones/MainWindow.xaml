@@ -253,7 +253,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="Estado" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
-                                    <ComboBox x:Name="CardStatusCombo" SelectionChanged="FormField_Changed">
+                                    <ComboBox x:Name="CardStatusCombo" SelectionChanged="CardStatusCombo_SelectionChanged">
                                         <ComboBoxItem Content="confirmada" Tag="confirmada"/>
                                         <ComboBoxItem Content="pendiente" Tag="pendiente"/>
                                         <ComboBoxItem Content="obsoleta" Tag="obsoleta"/>
@@ -264,6 +264,22 @@
                                     <TextBox x:Name="TagsBox" MaxLength="200" TextChanged="FormField_Changed"/>
                                 </StackPanel>
                             </Grid>
+
+                            <!-- Manual Project/Repo Row (only for manual cards) -->
+                            <StackPanel x:Name="ManualRepoPanel" Visibility="Collapsed" Margin="0,0,0,10">
+                                <TextBlock Text="Proyecto / repositorio de esta ficha manual (ej. mabm-dev/toreto)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
+                                <TextBox x:Name="ManualRepoBox" MaxLength="100" TextChanged="FormField_Changed"/>
+                            </StackPanel>
+
+                            <!-- Superseded By Row (visible when status == obsoleta) -->
+                            <DockPanel x:Name="SupersededByPanel" Visibility="Collapsed" Margin="0,0,0,10">
+                                <TextBlock DockPanel.Dock="Left" Text="Sustituida por:" FontWeight="SemiBold" FontSize="12.5"
+                                           VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <Button x:Name="JumpSupersededButton" DockPanel.Dock="Right" Content="Ir a la ficha →"
+                                        Style="{StaticResource SmallSecondaryButton}" Margin="8,0,0,0"
+                                        Click="JumpSupersededButton_Click"/>
+                                <ComboBox x:Name="SupersededByCombo" SelectionChanged="FormField_Changed"/>
+                            </DockPanel>
 
                             <WrapPanel HorizontalAlignment="Right" Margin="0,0,0,12">
                                 <Button x:Name="SaveDraftButton" Content="Guardar borrador (Ctrl+S)" Style="{StaticResource SecondaryButton}"
@@ -302,10 +318,16 @@
                             <Border x:Name="EvidenceBorder" Background="#FAF9F5" BorderBrush="{StaticResource BorderBrushSoft}"
                                     BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,14">
                                 <StackPanel>
-                                    <TextBlock Text="Mensajes citados como evidencia" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
+                                    <TextBlock Text="Evidencia y enlaces de referencia" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
                                     <TextBlock x:Name="NoEvidenceText" Text="Sin citas seleccionadas. Marca «Citar» en los mensajes del hilo de abajo."
                                                Foreground="{StaticResource MutedInkBrush}" FontSize="12"/>
                                     <StackPanel x:Name="EvidenceLinksPanel"/>
+                                    <DockPanel x:Name="ManualLinkAddPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                                        <Button x:Name="AddManualLinkButton" DockPanel.Dock="Right" Content="+ Añadir enlace"
+                                                Style="{StaticResource SmallSecondaryButton}" Margin="8,0,0,0"
+                                                Click="AddManualLinkButton_Click"/>
+                                        <TextBox x:Name="ManualLinkBox" ToolTip="Pega un enlace HTTP/HTTPS de referencia (commit, doc, conversación)"/>
+                                    </DockPanel>
                                 </StackPanel>
                             </Border>
 
