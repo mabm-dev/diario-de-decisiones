@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -16,6 +17,9 @@ namespace DiarioDeDecisiones;
 
 public partial class MainWindow : Window
 {
+    private static readonly SolidColorBrush CitedBgBrush = new((Color)ColorConverter.ConvertFromString("#EAF5EE"));
+    private static readonly SolidColorBrush CitedBorderBrush = new((Color)ColorConverter.ConvertFromString("#23523E"));
+
     private readonly SettingsStore _settingsStore = new();
     private readonly GitHubImportService _gitHub = new();
     private readonly AiConsultationService _ai = new();
@@ -27,6 +31,10 @@ public partial class MainWindow : Window
     private List<string> _editingEvidence = new();
     private string _currentFilePath = "";
     private bool _suppressFilters;
+    private bool _suppressDirty;
+    private bool _revertingSelection;
+    private bool _isDirty;
+    private CancellationTokenSource? _activeCts;
 
     public MainWindow()
     {
@@ -59,6 +67,128 @@ public partial class MainWindow : Window
                 _settings.StorageMode = "LocalFile";
             }
         }
+    }
+
+    private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _activeCts != null)
+        {
+            _activeCts.Cancel();
+            e.Handled = true;
+            return;
+        }
+        if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control)
+            return;
+
+        if (e.Key == Key.S && _selectedCard != null)
+        {
+            e.Handled = true;
+            await SaveSelectedCardAsync(_selectedCard.Published, _selectedCard.Published ? "Cambios guardados." : "Borrador guardado.");
+        }
+        else if (e.Key == Key.F)
+        {
+            e.Handled = true;
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+        }
+        else if (e.Key == Key.O)
+        {
+            e.Handled = true;
+            OpenJournalButton_Click(sender, e);
+        }
+    }
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (!_isDirty || _selectedCard == null)
+        {
+            _activeCts?.Cancel();
+            return;
+        }
+
+        var result = MessageBox.Show(
+            this,
+            "Tienes cambios sin guardar en la ficha actual.\n\n¿Quieres guardar antes de cerrar?",
+            "Cambios sin guardar",
+            MessageBoxButton.YesNoCancel,
+            MessageBoxImage.Warning);
+
+        if (result == MessageBoxResult.Cancel)
+        {
+            e.Cancel = true;
+            return;
+        }
+        if (result == MessageBoxResult.Yes)
+        {
+            if (!TryApplyFormToSelectedCard(out var error))
+            {
+                MessageBox.Show(this, error, "Validación", MessageBoxButton.OK, MessageBoxImage.Warning);
+                e.Cancel = true;
+                return;
+            }
+            if (!IsServerMode)
+            {
+                SaveLocalJournalQuietly();
+                SetDirty(false);
+            }
+            else
+            {
+                try
+                {
+                    _server.SaveCardAsync(_selectedCard, _settings).GetAwaiter().GetResult();
+                    SetDirty(false);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "No se pudo guardar en el servidor: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    e.Cancel = true;
+                }
+            }
+        }
+        _activeCts?.Cancel();
+    }
+
+    private async Task<bool> ConfirmUnsavedChangesAsync()
+    {
+        if (!_isDirty || _selectedCard == null)
+            return true;
+
+        var result = MessageBox.Show(
+            this,
+            "Tienes cambios sin guardar en la ficha actual.\n\n¿Quieres guardarlos antes de continuar?",
+            "Cambios sin guardar",
+            MessageBoxButton.YesNoCancel,
+            MessageBoxImage.Question);
+
+        if (result == MessageBoxResult.Cancel)
+            return false;
+        if (result == MessageBoxResult.Yes)
+            return await SaveSelectedCardAsync(_selectedCard.Published, "Cambios guardados.");
+
+        SetDirty(false);
+        return true;
+    }
+
+    private void FormField_Changed(object sender, EventArgs e)
+    {
+        if (!_suppressDirty && _selectedCard != null)
+            SetDirty(true);
+    }
+
+    private void SetDirty(bool dirty)
+    {
+        _isDirty = dirty;
+        UpdateDetailHeading();
+    }
+
+    private void UpdateDetailHeading()
+    {
+        if (_selectedCard == null)
+            return;
+        var baseHeading = _selectedCard.Published
+            ? $"Ficha publicada #{_selectedCard.Id}"
+            : $"Borrador en revisión #{_selectedCard.Id}";
+        DetailHeading.Text = _isDirty ? baseHeading + " • sin guardar" : baseHeading;
     }
 
     private async Task InitializeDataSourceAsync()
@@ -103,7 +233,7 @@ public partial class MainWindow : Window
         if (IsServerMode)
         {
             ModeBadgeText.Text = $"Servidor: {_settings.ServerUrl}";
-            Title = $"Diario de decisiones · Servidor";
+            Title = "Diario de decisiones · Servidor";
         }
         else
         {
@@ -117,9 +247,10 @@ public partial class MainWindow : Window
 
     private async Task ReloadFromServerAsync(int? selectId = null)
     {
-        await RunBusyAsync("Conectando con el servidor…", async () =>
+        await RunBusyAsync("Conectando con el servidor…", async ct =>
         {
-            _cards = await _server.GetCardsAsync(_settings);
+            _cards = await _server.GetCardsAsync(_settings, ct);
+            SetDirty(false);
             RefreshCardList(selectId ?? _selectedCard?.Id);
             SetStatus($"Sincronizado con el servidor ({_cards.Count} fichas).");
         });
@@ -189,7 +320,8 @@ public partial class MainWindow : Window
                 return false;
             if (terms.Length > 0)
             {
-                var haystack = NormalizeForSearch($"{card.Title} {card.Reason} {card.Status} {card.RepoLabel}");
+                var tagsText = string.Join(" ", card.Tags);
+                var haystack = NormalizeForSearch($"{card.Title} {card.Reason} {card.Status} {card.RepoLabel} {tagsText}");
                 if (!terms.All(haystack.Contains))
                     return false;
             }
@@ -205,22 +337,32 @@ public partial class MainWindow : Window
             : $"{filtered.Count} de {_cards.Count}";
 
         var targetId = selectCardId ?? _selectedCard?.Id;
-        CardsListBox.ItemsSource = filtered;
-        var match = targetId.HasValue ? filtered.FirstOrDefault(c => c.Id == targetId.Value) : null;
-        if (match != null)
+        _revertingSelection = true;
+        try
         {
-            CardsListBox.SelectedItem = match;
-            ShowCardDetails(match);
+            CardsListBox.ItemsSource = filtered;
+            var match = targetId.HasValue ? filtered.FirstOrDefault(c => c.Id == targetId.Value) : null;
+            if (match != null)
+            {
+                CardsListBox.SelectedItem = match;
+                ShowCardDetails(match);
+            }
+            else if (filtered.Count > 0)
+            {
+                CardsListBox.SelectedIndex = 0;
+                ShowCardDetails(filtered[0]);
+            }
+            else
+            {
+                _selectedCard = null;
+                SetDirty(false);
+                EmptyStatePanel.Visibility = Visibility.Visible;
+                DetailScrollViewer.Visibility = Visibility.Collapsed;
+            }
         }
-        else if (filtered.Count > 0)
+        finally
         {
-            CardsListBox.SelectedIndex = 0;
-        }
-        else
-        {
-            _selectedCard = null;
-            EmptyStatePanel.Visibility = Visibility.Visible;
-            DetailScrollViewer.Visibility = Visibility.Collapsed;
+            _revertingSelection = false;
         }
     }
 
@@ -229,44 +371,66 @@ public partial class MainWindow : Window
         ApplyFilters();
     }
 
-    private void CardsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void CardsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (CardsListBox.SelectedItem is DecisionCard card)
-            ShowCardDetails(card);
+        if (_revertingSelection)
+            return;
+        if (CardsListBox.SelectedItem is not DecisionCard nextCard)
+            return;
+        if (_selectedCard != null && ReferenceEquals(nextCard, _selectedCard))
+            return;
+
+        if (!await ConfirmUnsavedChangesAsync())
+        {
+            _revertingSelection = true;
+            try { CardsListBox.SelectedItem = _selectedCard; }
+            finally { _revertingSelection = false; }
+            return;
+        }
+
+        ShowCardDetails(nextCard);
     }
 
     private void ShowCardDetails(DecisionCard card)
     {
-        _selectedCard = card;
-        _editingEvidence = new List<string>(card.Evidence);
+        _suppressDirty = true;
+        try
+        {
+            _selectedCard = card;
+            _editingEvidence = new List<string>(card.Evidence);
+            _isDirty = false;
 
-        EmptyStatePanel.Visibility = Visibility.Collapsed;
-        DetailScrollViewer.Visibility = Visibility.Visible;
+            EmptyStatePanel.Visibility = Visibility.Collapsed;
+            DetailScrollViewer.Visibility = Visibility.Visible;
 
-        DetailHeading.Text = card.Published
-            ? $"Ficha publicada #{card.Id}"
-            : $"Borrador en revisión #{card.Id}";
-        DetailUpdatedText.Text = string.IsNullOrWhiteSpace(card.UpdatedAt)
-            ? ""
-            : $"Actualizada: {card.UpdatedAt.Replace('T', ' ').TrimEnd('Z')} UTC";
+            UpdateDetailHeading();
+            DetailUpdatedText.Text = string.IsNullOrWhiteSpace(card.UpdatedAt)
+                ? ""
+                : $"Actualizada: {card.UpdatedAt.Replace('T', ' ').TrimEnd('Z')} UTC";
 
-        TitleBox.Text = card.Title;
-        ReasonBox.Text = card.Reason;
-        CardStatusCombo.SelectedIndex = card.Status == "confirmada" ? 0 : 1;
+            TitleBox.Text = card.Title;
+            ReasonBox.Text = card.Reason;
+            CardStatusCombo.SelectedIndex = card.Status == "confirmada" ? 0 : 1;
+            TagsBox.Text = string.Join(", ", card.Tags);
 
-        SaveDraftButton.Visibility = card.Published ? Visibility.Collapsed : Visibility.Visible;
-        PublishButton.Content = card.Published ? "Guardar cambios" : "Publicar";
-        UnpublishButton.Visibility = card.Published ? Visibility.Visible : Visibility.Collapsed;
+            SaveDraftButton.Visibility = card.Published ? Visibility.Collapsed : Visibility.Visible;
+            PublishButton.Content = card.Published ? "Guardar cambios (Ctrl+S)" : "Publicar";
+            UnpublishButton.Visibility = card.Published ? Visibility.Visible : Visibility.Collapsed;
 
-        AiPanel.Visibility = card.Source.IsGitHub && !card.Published ? Visibility.Visible : Visibility.Collapsed;
-        RefreshThreadButton.Visibility = card.Source.IsGitHub ? Visibility.Visible : Visibility.Collapsed;
-        OpenInBrowserButton.Visibility = card.Source.IsGitHub ? Visibility.Visible : Visibility.Collapsed;
+            AiPanel.Visibility = card.Source.IsGitHub && !card.Published ? Visibility.Visible : Visibility.Collapsed;
+            RefreshThreadButton.Visibility = card.Source.IsGitHub ? Visibility.Visible : Visibility.Collapsed;
+            OpenInBrowserButton.Visibility = card.Source.IsGitHub ? Visibility.Visible : Visibility.Collapsed;
 
-        var kindLabel = card.Source.Tipo == "pull_request" ? "PR" : card.Source.Tipo == "issue" ? "Issue" : "Demo";
-        ThreadHeaderTitle.Text = $"{card.RepoLabel} · {kindLabel} #{card.Source.Numero} ({card.Source.Mensajes.Count} mensajes)";
+            var kindLabel = card.Source.Tipo == "pull_request" ? "PR" : card.Source.Tipo == "issue" ? "Issue" : "Demo";
+            ThreadHeaderTitle.Text = $"{card.RepoLabel} · {kindLabel} #{card.Source.Numero} ({card.Source.Mensajes.Count} mensajes)";
 
-        RenderEvidencePanel();
-        RenderMessagesPanel(card);
+            RenderEvidencePanel();
+            RenderMessagesPanel(card);
+        }
+        finally
+        {
+            _suppressDirty = false;
+        }
     }
 
     private void RenderEvidencePanel()
@@ -307,15 +471,20 @@ public partial class MainWindow : Window
     private void RenderMessagesPanel(DecisionCard card)
     {
         MessagesPanel.Children.Clear();
+        var defaultBorder = (Brush)FindResource("BorderBrushSoft");
+
         for (int i = 0; i < card.Source.Mensajes.Count; i++)
         {
             var msg = card.Source.Mensajes[i];
             var msgIndex = i + 1;
+            var isCited = !string.IsNullOrEmpty(msg.Url) && _editingEvidence.Contains(msg.Url);
+
             var msgBorder = new Border
             {
-                Background = Brushes.White,
-                BorderBrush = (Brush)FindResource("BorderBrushSoft"),
-                BorderThickness = new Thickness(1),
+                Tag = msg.Url,
+                Background = isCited ? CitedBgBrush : Brushes.White,
+                BorderBrush = isCited ? CitedBorderBrush : defaultBorder,
+                BorderThickness = new Thickness(isCited ? 1.5 : 1),
                 CornerRadius = new CornerRadius(5),
                 Padding = new Thickness(10, 8, 10, 8),
                 Margin = new Thickness(0, 0, 0, 6),
@@ -329,7 +498,7 @@ public partial class MainWindow : Window
                 var citeCheck = new CheckBox
                 {
                     Content = "Citar",
-                    IsChecked = _editingEvidence.Contains(msg.Url),
+                    IsChecked = isCited,
                     Tag = msg.Url,
                     VerticalAlignment = VerticalAlignment.Center,
                     FontSize = 12,
@@ -389,6 +558,8 @@ public partial class MainWindow : Window
         {
             _editingEvidence.RemoveAll(u => u == url);
         }
+        if (!_suppressDirty)
+            SetDirty(true);
         RenderEvidencePanel();
         SyncMessageCheckboxes();
     }
@@ -396,27 +567,50 @@ public partial class MainWindow : Window
     private void SyncMessageCheckboxes()
     {
         var set = _editingEvidence.ToHashSet();
-        foreach (var child in MessagesPanel.Children)
+        var defaultBorder = (Brush)FindResource("BorderBrushSoft");
+        var previousSuppress = _suppressDirty;
+        _suppressDirty = true;
+        try
         {
-            if (child is Border b && b.Child is StackPanel sp && sp.Children.Count > 0 && sp.Children[0] is DockPanel dp)
+            foreach (var child in MessagesPanel.Children)
             {
-                foreach (var item in dp.Children)
+                if (child is Border b)
                 {
-                    if (item is CheckBox cb && cb.Tag is string url)
+                    var msgUrl = b.Tag as string;
+                    var cited = !string.IsNullOrEmpty(msgUrl) && set.Contains(msgUrl);
+                    b.Background = cited ? CitedBgBrush : Brushes.White;
+                    b.BorderBrush = cited ? CitedBorderBrush : defaultBorder;
+                    b.BorderThickness = new Thickness(cited ? 1.5 : 1);
+
+                    if (b.Child is StackPanel sp && sp.Children.Count > 0 && sp.Children[0] is DockPanel dp)
                     {
-                        var shouldBeChecked = set.Contains(url);
-                        if (cb.IsChecked != shouldBeChecked)
-                            cb.IsChecked = shouldBeChecked;
+                        foreach (var item in dp.Children)
+                        {
+                            if (item is CheckBox cb && cb.Tag is string url)
+                            {
+                                var shouldBeChecked = set.Contains(url);
+                                if (cb.IsChecked != shouldBeChecked)
+                                    cb.IsChecked = shouldBeChecked;
+                            }
+                        }
                     }
                 }
             }
         }
+        finally
+        {
+            _suppressDirty = previousSuppress;
+        }
     }
 
-    private async Task SaveSelectedCardAsync(bool published, string successMessage)
+    private bool TryApplyFormToSelectedCard(out string errorMessage, bool? publishedOverride = null)
     {
+        errorMessage = "";
         if (_selectedCard == null)
-            return;
+        {
+            errorMessage = "No hay ninguna ficha seleccionada.";
+            return false;
+        }
 
         var title = TitleBox.Text.Trim();
         var reason = ReasonBox.Text.Trim();
@@ -424,37 +618,53 @@ public partial class MainWindow : Window
 
         if (title.Length == 0 || title.Length > 200)
         {
-            MessageBox.Show(this, "La decisión debe tener entre 1 y 200 caracteres.", "Validación", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            errorMessage = "La decisión debe tener entre 1 y 200 caracteres.";
+            return false;
         }
         if (reason.Length > 4000)
         {
-            MessageBox.Show(this, "El motivo no puede superar los 4000 caracteres.", "Validación", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            errorMessage = "El motivo no puede superar los 4000 caracteres.";
+            return false;
         }
 
         _selectedCard.Title = title;
         _selectedCard.Reason = reason;
         _selectedCard.Status = status;
-        _selectedCard.Published = published;
+        if (publishedOverride.HasValue)
+            _selectedCard.Published = publishedOverride.Value;
+        _selectedCard.Tags = JournalStore.ParseTags(TagsBox.Text);
         _selectedCard.Evidence = new List<string>(_editingEvidence.Distinct());
         _selectedCard.UpdatedAt = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
+        return true;
+    }
 
-        var cardId = _selectedCard.Id;
-        await RunBusyAsync("Guardando ficha…", async () =>
+    private async Task<bool> SaveSelectedCardAsync(bool published, string successMessage)
+    {
+        if (!TryApplyFormToSelectedCard(out var error, published))
+        {
+            MessageBox.Show(this, error, "Validación", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        var cardId = _selectedCard!.Id;
+        var ok = false;
+        await RunBusyAsync("Guardando ficha…", async ct =>
         {
             if (IsServerMode)
             {
-                await _server.SaveCardAsync(_selectedCard, _settings);
-                _cards = await _server.GetCardsAsync(_settings);
+                await _server.SaveCardAsync(_selectedCard, _settings, ct);
+                _cards = await _server.GetCardsAsync(_settings, ct);
             }
             else
             {
                 SaveLocalJournalQuietly();
             }
+            SetDirty(false);
             RefreshCardList(cardId);
             SetStatus(successMessage);
+            ok = true;
         });
+        return ok;
     }
 
     private async void SaveDraftButton_Click(object sender, RoutedEventArgs e)
@@ -483,12 +693,12 @@ public partial class MainWindow : Window
         }
 
         var id = _selectedCard.Id;
-        await RunBusyAsync("Eliminando ficha…", async () =>
+        await RunBusyAsync("Eliminando ficha…", async ct =>
         {
             if (IsServerMode)
             {
-                await _server.DeleteCardAsync(id, _settings);
-                _cards = await _server.GetCardsAsync(_settings);
+                await _server.DeleteCardAsync(id, _settings, ct);
+                _cards = await _server.GetCardsAsync(_settings, ct);
             }
             else
             {
@@ -496,6 +706,7 @@ public partial class MainWindow : Window
                 SaveLocalJournalQuietly();
             }
             _selectedCard = null;
+            SetDirty(false);
             RefreshCardList();
             SetStatus("Ficha eliminada.");
         });
@@ -520,19 +731,21 @@ public partial class MainWindow : Window
         var url = GitHubUrlBox.Text.Trim();
         if (string.IsNullOrEmpty(url))
             return;
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
 
-        await RunBusyAsync("Importando conversación de GitHub…", async () =>
+        await RunBusyAsync("Importando conversación de GitHub…", async ct =>
         {
             int targetId;
             if (IsServerMode)
             {
-                targetId = await _server.ImportThreadAsync(url, _settings);
-                _cards = await _server.GetCardsAsync(_settings);
+                targetId = await _server.ImportThreadAsync(url, _settings, ct);
+                _cards = await _server.GetCardsAsync(_settings, ct);
             }
             else
             {
                 var token = DpapiHelper.Unprotect(_settings.GitHubTokenProtected);
-                var source = await _gitHub.ImportThreadAsync(url, token);
+                var source = await _gitHub.ImportThreadAsync(url, token, ct);
                 var card = JournalStore.UpsertGitHubThread(_cards, source);
                 targetId = card.Id;
                 SaveLocalJournalQuietly();
@@ -545,15 +758,17 @@ public partial class MainWindow : Window
 
     private async void ImportRepoButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
         var dialog = new RepoImportWindow { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
 
-        await RunBusyAsync($"Consultando {dialog.RepoSpec}…", async () =>
+        await RunBusyAsync($"Consultando {dialog.RepoSpec}…", async ct =>
         {
             var token = DpapiHelper.Unprotect(_settings.GitHubTokenProtected);
             var urls = await _gitHub.ListRepoThreadUrlsAsync(
-                dialog.RepoSpec, dialog.ThreadState, dialog.LabelFilter, dialog.Limit, token);
+                dialog.RepoSpec, dialog.ThreadState, dialog.LabelFilter, dialog.Limit, token, ct);
 
             if (urls.Count == 0)
             {
@@ -561,28 +776,55 @@ public partial class MainWindow : Window
                 return;
             }
 
+            BusyProgress.IsIndeterminate = false;
+            BusyProgress.Minimum = 0;
+            BusyProgress.Maximum = urls.Count;
+            BusyProgress.Value = 0;
+
             int lastId = 0;
+            int importedCount = 0;
+            bool cancelled = false;
             for (int i = 0; i < urls.Count; i++)
             {
-                SetStatus($"Importando {i + 1}/{urls.Count}: {urls[i]}");
-                if (IsServerMode)
+                if (ct.IsCancellationRequested)
                 {
-                    lastId = await _server.ImportThreadAsync(urls[i], _settings);
+                    cancelled = true;
+                    break;
                 }
-                else
+                SetStatus($"Importando {i + 1}/{urls.Count}: {urls[i]}");
+                try
                 {
-                    var source = await _gitHub.ImportThreadAsync(urls[i], token);
-                    lastId = JournalStore.UpsertGitHubThread(_cards, source).Id;
+                    if (IsServerMode)
+                    {
+                        lastId = await _server.ImportThreadAsync(urls[i], _settings, ct);
+                    }
+                    else
+                    {
+                        var source = await _gitHub.ImportThreadAsync(urls[i], token, ct);
+                        lastId = JournalStore.UpsertGitHubThread(_cards, source).Id;
+                    }
+                    importedCount++;
+                    BusyProgress.Value = i + 1;
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled = true;
+                    break;
                 }
             }
 
-            if (IsServerMode)
-                _cards = await _server.GetCardsAsync(_settings);
-            else
-                SaveLocalJournalQuietly();
+            if (importedCount > 0)
+            {
+                if (IsServerMode)
+                    _cards = await _server.GetCardsAsync(_settings);
+                else
+                    SaveLocalJournalQuietly();
+                RefreshCardList(lastId > 0 ? lastId : null);
+            }
 
-            RefreshCardList(lastId > 0 ? lastId : null);
-            SetStatus($"Importados/actualizados {urls.Count} hilos de {dialog.RepoSpec}.");
+            SetStatus(cancelled
+                ? $"Importación cancelada ({importedCount} de {urls.Count} hilos guardados)."
+                : $"Importados/actualizados {importedCount} hilos de {dialog.RepoSpec}.");
         });
     }
 
@@ -590,20 +832,22 @@ public partial class MainWindow : Window
     {
         if (_selectedCard == null || !_selectedCard.Source.IsGitHub)
             return;
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
 
         var id = _selectedCard.Id;
         var url = _selectedCard.Source.Url;
-        await RunBusyAsync("Actualizando hilo desde GitHub…", async () =>
+        await RunBusyAsync("Actualizando hilo desde GitHub…", async ct =>
         {
             if (IsServerMode)
             {
-                await _server.RefreshThreadAsync(id, _settings);
-                _cards = await _server.GetCardsAsync(_settings);
+                await _server.RefreshThreadAsync(id, _settings, ct);
+                _cards = await _server.GetCardsAsync(_settings, ct);
             }
             else
             {
                 var token = DpapiHelper.Unprotect(_settings.GitHubTokenProtected);
-                var updated = await _gitHub.ImportThreadAsync(url, token);
+                var updated = await _gitHub.ImportThreadAsync(url, token, ct);
                 JournalStore.UpsertGitHubThread(_cards, updated);
                 SaveLocalJournalQuietly();
             }
@@ -640,7 +884,7 @@ public partial class MainWindow : Window
             return;
         var dialog = new TextPasteWindow(_selectedCard.Source) { Owner = this };
         if (dialog.ShowDialog() == true && dialog.Proposal != null)
-            ApplyProposalToForm(dialog.Proposal, "Respuesta de IA validada y aplicada al formulario. Revisa y guarda.");
+            ApplyProposalToForm(dialog.Proposal, "Respuesta de IA validada y aplicada al formulario. Revisa y guarda (Ctrl+S).");
     }
 
     private async void DirectAiButton_Click(object sender, RoutedEventArgs e)
@@ -676,28 +920,39 @@ public partial class MainWindow : Window
         }
 
         var card = _selectedCard;
-        await RunBusyAsync("Solicitando propuesta a la IA…", async () =>
+        await RunBusyAsync("Solicitando propuesta a la IA…", async ct =>
         {
             var proposal = IsServerMode
-                ? await _server.ProposeCardAsync(card.Id, _settings)
-                : await _ai.RequestDirectProposalAsync(card.Source, _settings);
-            ApplyProposalToForm(proposal, "Propuesta recibida. Revisa sus citas y guarda o publica.");
+                ? await _server.ProposeCardAsync(card.Id, _settings, ct)
+                : await _ai.RequestDirectProposalAsync(card.Source, _settings, ct);
+            ApplyProposalToForm(proposal, "Propuesta recibida. Revisa sus citas y guarda (Ctrl+S) o publica.");
         });
     }
 
     private void ApplyProposalToForm(AiProposal proposal, string statusMessage)
     {
-        TitleBox.Text = proposal.Title;
-        ReasonBox.Text = proposal.Reason;
-        CardStatusCombo.SelectedIndex = proposal.Status == "confirmada" ? 0 : 1;
-        _editingEvidence = new List<string>(proposal.Evidence);
-        RenderEvidencePanel();
-        SyncMessageCheckboxes();
+        _suppressDirty = true;
+        try
+        {
+            TitleBox.Text = proposal.Title;
+            ReasonBox.Text = proposal.Reason;
+            CardStatusCombo.SelectedIndex = proposal.Status == "confirmada" ? 0 : 1;
+            _editingEvidence = new List<string>(proposal.Evidence);
+            RenderEvidencePanel();
+            SyncMessageCheckboxes();
+        }
+        finally
+        {
+            _suppressDirty = false;
+        }
+        SetDirty(true);
         SetStatus(statusMessage);
     }
 
-    private void OpenJournalButton_Click(object sender, RoutedEventArgs e)
+    private async void OpenJournalButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
         var dialog = new OpenFileDialog
         {
             Title = "Abrir diario de decisiones (.json)",
@@ -716,6 +971,7 @@ public partial class MainWindow : Window
             _settings.StorageMode = "LocalFile";
             _currentFilePath = Path.GetFullPath(path);
             _cards = loaded;
+            SetDirty(false);
             _settingsStore.RecordRecent(_settings, _currentFilePath);
             UpdateModeBadge();
             RefreshCardList(_cards.FirstOrDefault()?.Id);
@@ -744,7 +1000,11 @@ public partial class MainWindow : Window
                     IsEnabled = File.Exists(entry.Path),
                 };
                 var filePath = entry.Path;
-                item.Click += (_, _) => OpenLocalJournalFile(filePath);
+                item.Click += async (_, _) =>
+                {
+                    if (await ConfirmUnsavedChangesAsync())
+                        OpenLocalJournalFile(filePath);
+                };
                 menu.Items.Add(item);
             }
         }
@@ -793,6 +1053,8 @@ public partial class MainWindow : Window
 
     private async void ImportBackupButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
         var dialog = new OpenFileDialog
         {
             Title = "Importar y fusionar copia JSON",
@@ -801,14 +1063,14 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true)
             return;
 
-        await RunBusyAsync("Importando copia JSON…", async () =>
+        await RunBusyAsync("Importando copia JSON…", async ct =>
         {
             var incoming = JournalStore.LoadFromFile(dialog.FileName);
             int count;
             if (IsServerMode)
             {
-                count = await _server.ImportBackupAsync(incoming, _settings);
-                _cards = await _server.GetCardsAsync(_settings);
+                count = await _server.ImportBackupAsync(incoming, _settings, ct);
+                _cards = await _server.GetCardsAsync(_settings, ct);
             }
             else
             {
@@ -863,12 +1125,14 @@ public partial class MainWindow : Window
 
     private async void LoadDemoButton_Click(object sender, RoutedEventArgs e)
     {
-        await RunBusyAsync("Cargando conversaciones de demo…", async () =>
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
+        await RunBusyAsync("Cargando conversaciones de demo…", async ct =>
         {
             if (IsServerMode)
             {
-                await _server.LoadDemoAsync(_settings);
-                _cards = await _server.GetCardsAsync(_settings);
+                await _server.LoadDemoAsync(_settings, ct);
+                _cards = await _server.GetCardsAsync(_settings, ct);
             }
             else
             {
@@ -882,6 +1146,8 @@ public partial class MainWindow : Window
 
     private async void SettingsButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
         var dialog = new SettingsWindow(_settings, _server, _settingsStore.SettingsPath) { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
@@ -890,12 +1156,25 @@ public partial class MainWindow : Window
         await InitializeDataSourceAsync();
     }
 
-    private async Task RunBusyAsync(string statusMessage, Func<Task> action)
+    private void CancelBusyButton_Click(object sender, RoutedEventArgs e)
     {
+        _activeCts?.Cancel();
+        CancelBusyButton.IsEnabled = false;
+        SetStatus("Cancelando operación…");
+    }
+
+    private async Task RunBusyAsync(string statusMessage, Func<CancellationToken, Task> action)
+    {
+        using var cts = new CancellationTokenSource();
+        _activeCts = cts;
         SetBusy(true, statusMessage);
         try
         {
-            await action();
+            await action(cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("Operación cancelada.");
         }
         catch (Exception ex)
         {
@@ -904,6 +1183,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _activeCts = null;
             SetBusy(false);
         }
     }
@@ -911,6 +1191,9 @@ public partial class MainWindow : Window
     private void SetBusy(bool busy, string? message = null)
     {
         BusyProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        BusyProgress.IsIndeterminate = true;
+        CancelBusyButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        CancelBusyButton.IsEnabled = busy;
         ImportUrlButton.IsEnabled = !busy;
         ImportRepoButton.IsEnabled = !busy;
         SaveDraftButton.IsEnabled = !busy;

@@ -192,6 +192,7 @@ public static class JournalStore
                 card.Published = item.Published;
                 var validUrls = item.Source.Mensajes.Select(m => m.Url).Where(u => !string.IsNullOrEmpty(u)).ToHashSet();
                 card.Evidence = item.Evidence.Where(validUrls.Contains).Distinct().ToList();
+                card.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
                 card.UpdatedAt = string.IsNullOrWhiteSpace(item.UpdatedAt)
                     ? DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
                     : item.UpdatedAt;
@@ -205,6 +206,7 @@ public static class JournalStore
                     existing.Reason = item.Reason.Trim();
                     existing.Status = item.Status is "confirmada" or "pendiente" ? item.Status : "pendiente";
                     existing.Published = item.Published;
+                    existing.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
                     existing.Source = item.Source;
                 }
                 else
@@ -236,6 +238,18 @@ public static class JournalStore
         return $"{card.Id:D4}-{slug}.md";
     }
 
+    public static List<string> ParseTags(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return new List<string>();
+        return raw.Split(new[] { ',', ';', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(t => t.Trim().TrimStart('#').ToLowerInvariant())
+            .Where(t => t.Length > 0 && t.Length <= 40)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(10)
+            .ToList();
+    }
+
     public static string BuildAdrMarkdown(DecisionCard card)
     {
         var sb = new StringBuilder();
@@ -244,6 +258,8 @@ public static class JournalStore
         sb.AppendLine($"- **Estado**: {card.Status}");
         if (!string.IsNullOrWhiteSpace(card.Source.Repo))
             sb.AppendLine($"- **Repositorio**: {card.Source.Repo}");
+        if (card.Tags.Count > 0)
+            sb.AppendLine($"- **Etiquetas**: {string.Join(", ", card.Tags)}");
         if (!string.IsNullOrWhiteSpace(card.Source.Url))
             sb.AppendLine($"- **Hilo original**: {card.Source.Url}");
         if (!string.IsNullOrWhiteSpace(card.UpdatedAt))
@@ -277,6 +293,7 @@ public static class JournalStore
             card.Reason = card.Reason?.Trim() ?? "";
             card.Status = card.Status == "confirmada" ? "confirmada" : "pendiente";
             card.Evidence ??= new List<string>();
+            card.Tags = ParseTags(string.Join(",", card.Tags ?? new List<string>()));
             card.Source ??= new ThreadSource();
             card.Source.Mensajes ??= new List<ThreadMessage>();
             if (string.IsNullOrWhiteSpace(card.Source.Repo) && Uri.TryCreate(card.Source.Url, UriKind.Absolute, out var uri))

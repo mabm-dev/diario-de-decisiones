@@ -39,6 +39,9 @@ public sealed class DecisionCard
     [JsonPropertyName("evidence")]
     public List<string> Evidence { get; set; } = new();
 
+    [JsonPropertyName("tags")]
+    public List<string> Tags { get; set; } = new();
+
     [JsonPropertyName("source")]
     public ThreadSource Source { get; set; } = new();
 
@@ -52,7 +55,8 @@ public sealed class DecisionCard
         {
             var kind = Source.Tipo == "pull_request" ? "PR" : Source.Tipo == "issue" ? "Issue" : "Demo";
             var updated = UpdatedAt.Length >= 10 ? " · " + UpdatedAt[..10] : "";
-            return $"{RepoLabel} · {kind} #{Source.Numero}{updated}";
+            var tagHint = Tags.Count > 0 ? " · #" + string.Join(" #", Tags.Take(3)) : "";
+            return $"{RepoLabel} · {kind} #{Source.Numero}{updated}{tagHint}";
         }
     }
 

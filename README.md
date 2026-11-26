@@ -80,3 +80,9 @@ La CI corre automáticamente en el runner propio del CT 102 (`[self-hosted, diar
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+Y para la lógica C# de la app WPF (en Windows con .NET 9 SDK):
+
+```powershell
+dotnet run --project tests/DiarioDeDecisiones.Tests
+```

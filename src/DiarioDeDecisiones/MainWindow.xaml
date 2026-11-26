@@ -8,7 +8,9 @@
         MinWidth="880"
         MinHeight="580"
         WindowStartupLocation="CenterScreen"
-        Background="{StaticResource PaperBrush}">
+        Background="{StaticResource PaperBrush}"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        Closing="Window_Closing">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -222,34 +224,44 @@
 
                             <!-- Decision Fields -->
                             <TextBlock Text="Decisión (máx. 200 caracteres)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
-                            <TextBox x:Name="TitleBox" MaxLength="200" Margin="0,0,0,10"/>
+                            <TextBox x:Name="TitleBox" MaxLength="200" Margin="0,0,0,10" TextChanged="FormField_Changed"/>
 
                             <TextBlock Text="Motivo (vacío si no consta en la conversación)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
                             <TextBox x:Name="ReasonBox" MaxLength="4000" AcceptsReturn="True" TextWrapping="Wrap"
-                                     MinHeight="78" MaxHeight="180" VerticalScrollBarVisibility="Auto" Margin="0,0,0,10"/>
+                                     MinHeight="78" MaxHeight="180" VerticalScrollBarVisibility="Auto" Margin="0,0,0,10"
+                                     TextChanged="FormField_Changed"/>
 
-                            <DockPanel Margin="0,0,0,12">
-                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="Estado:" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                    <ComboBox x:Name="CardStatusCombo" Width="150">
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="165"/>
+                                    <ColumnDefinition Width="12"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Estado" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="CardStatusCombo" SelectionChanged="FormField_Changed">
                                         <ComboBoxItem Content="confirmada" Tag="confirmada"/>
                                         <ComboBoxItem Content="pendiente" Tag="pendiente"/>
                                     </ComboBox>
                                 </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Etiquetas (separadas por comas, ej. arquitectura, ci)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="TagsBox" MaxLength="200" TextChanged="FormField_Changed"/>
+                                </StackPanel>
+                            </Grid>
 
-                                <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
-                                    <Button x:Name="SaveDraftButton" Content="Guardar borrador" Style="{StaticResource SecondaryButton}"
-                                            Margin="6,0,0,0" Click="SaveDraftButton_Click"/>
-                                    <Button x:Name="PublishButton" Content="Publicar" Margin="6,0,0,0"
-                                            Click="PublishButton_Click"/>
-                                    <Button x:Name="UnpublishButton" Content="Volver a borrador" Style="{StaticResource SecondaryButton}"
-                                            Margin="6,0,0,0" Visibility="Collapsed" Click="UnpublishButton_Click"/>
-                                    <Button x:Name="ExportAdrButton" Content="Exportar ADR" Style="{StaticResource SecondaryButton}"
-                                            Margin="6,0,0,0" Click="ExportAdrButton_Click"/>
-                                    <Button x:Name="DeleteCardButton" Content="Eliminar" Style="{StaticResource DangerButton}"
-                                            Margin="6,0,0,0" Click="DeleteCardButton_Click"/>
-                                </WrapPanel>
-                            </DockPanel>
+                            <WrapPanel HorizontalAlignment="Right" Margin="0,0,0,12">
+                                <Button x:Name="SaveDraftButton" Content="Guardar borrador (Ctrl+S)" Style="{StaticResource SecondaryButton}"
+                                        Margin="6,0,0,0" Click="SaveDraftButton_Click"/>
+                                <Button x:Name="PublishButton" Content="Publicar" Margin="6,0,0,0"
+                                        Click="PublishButton_Click"/>
+                                <Button x:Name="UnpublishButton" Content="Volver a borrador" Style="{StaticResource SecondaryButton}"
+                                        Margin="6,0,0,0" Visibility="Collapsed" Click="UnpublishButton_Click"/>
+                                <Button x:Name="ExportAdrButton" Content="Exportar ADR" Style="{StaticResource SecondaryButton}"
+                                        Margin="6,0,0,0" Click="ExportAdrButton_Click"/>
+                                <Button x:Name="DeleteCardButton" Content="Eliminar" Style="{StaticResource DangerButton}"
+                                        Margin="6,0,0,0" Click="DeleteCardButton_Click"/>
+                            </WrapPanel>
 
                             <!-- AI Consultation Strip (Eliminity copy/paste + direct Toreto/OpenAI) -->
                             <Border x:Name="AiPanel" Background="#F4F8F5" BorderBrush="#CBE0D4" BorderThickness="1"
@@ -309,10 +321,13 @@
         <Border Grid.Row="3" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrushSoft}"
                 BorderThickness="0,1,0,0" Padding="16,6">
             <DockPanel>
-                <ProgressBar x:Name="BusyProgress" DockPanel.Dock="Right" Width="140" Height="12"
+                <Button x:Name="CancelBusyButton" DockPanel.Dock="Right" Content="Cancelar"
+                        Style="{StaticResource SmallSecondaryButton}" Margin="8,0,0,0"
+                        Visibility="Collapsed" Click="CancelBusyButton_Click"/>
+                <ProgressBar x:Name="BusyProgress" DockPanel.Dock="Right" Width="160" Height="12"
                              IsIndeterminate="True" Visibility="Collapsed" VerticalAlignment="Center"/>
-                <TextBlock x:Name="StatusText" Text="Listo." Foreground="{StaticResource MutedInkBrush}"
-                           FontSize="12.5" VerticalAlignment="Center"/>
+                <TextBlock x:Name="StatusText" Text="Listo. Atajos: Ctrl+S guardar · Ctrl+F buscar · Ctrl+O abrir"
+                           Foreground="{StaticResource MutedInkBrush}" FontSize="12.5" VerticalAlignment="Center"/>
             </DockPanel>
         </Border>
     </Grid>
