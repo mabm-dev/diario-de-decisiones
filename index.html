@@ -9,14 +9,37 @@
   h1 { font-family: Georgia, serif; font-size: clamp(2rem, 6vw, 3.5rem); margin-bottom: .5rem; }
   section { margin-top: 2rem; }
   article { background: #fff; border: 1px solid #dddcd0; border-radius: .75rem; padding: 1.2rem; margin-bottom: 1rem; overflow-wrap: anywhere; }
-  article h3 { margin-top: 0; }
+  article h3 { margin: 0 0 .4rem; }
   label { display: block; margin: .7rem 0; }
   input, textarea, select, button { font: inherit; }
-  input, textarea, select { border: 1px solid #787f78; border-radius: .3rem; padding: .4rem; }
-  input, textarea { box-sizing: border-box; display: block; width: 100%; }
-  button { color: white; background: #23523e; border: 0; border-radius: .35rem; padding: .5rem .8rem; margin: .3rem .5rem .3rem 0; cursor: pointer; }
+  input, textarea, select { border: 1px solid #787f78; border-radius: .3rem; padding: .4rem; background: #fff; color: inherit; }
+  input[type="text"], input[type="url"], input[type="search"], input:not([type]), textarea { box-sizing: border-box; display: block; width: 100%; }
+  input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible, a:focus-visible {
+    outline: 2px solid #23523e;
+    outline-offset: 2px;
+  }
+  button, .button { color: #fff; background: #23523e; border: 1px solid transparent; border-radius: .35rem; padding: .45rem .8rem; cursor: pointer; text-decoration: none; display: inline-block; }
+  button.secondary, .button.secondary { color: #202720; background: #efede4; border-color: #c9c7ba; }
+  button.danger { color: #8c1d18; background: #fdf2f2; border-color: #e4b4b2; }
+  button.small { font-size: .85rem; padding: .15rem .5rem; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
   summary { cursor: pointer; }
-  #feedback { min-height: 1.5em; }
+  details { margin-top: .8rem; }
+  #feedback { min-height: 1.5em; font-weight: 500; }
+  .count { font-size: .85em; font-weight: 400; color: #5b635b; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; }
+  .toolbar label { margin: 0; flex: 1 1 14rem; }
+  .toolbar .filter-field { flex: 0 1 12rem; }
+  .toolbar select { display: block; width: 100%; }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .8rem; align-items: center; }
+  .badge { display: inline-block; font-size: .85rem; font-weight: 600; padding: .15rem .55rem; border-radius: 999px; margin-bottom: .5rem; }
+  .badge-confirmada { background: #dff2e7; color: #194d33; }
+  .badge-pendiente { background: #f5ebd1; color: #694c0c; }
+  .evidence-list { padding-left: 1.25rem; }
+  .evidence-item { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .25rem 0; }
+  .message-header { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .cite-toggle { display: inline-flex; align-items: center; gap: .3rem; margin: 0; font-size: .85rem; color: #3d473d; cursor: pointer; }
+  .cite-toggle input { width: auto; display: inline; margin: 0; }
 </style>
 <main>
   <h1>Diario de decisiones</h1>
@@ -24,17 +47,29 @@
     <label>Enlace a un issue o pull request público
       <input id="github-url" type="url" placeholder="https://github.com/organización/repositorio/issues/1" required>
     </label>
-    <button>Importar de GitHub</button>
+    <div class="actions">
+      <button>Importar de GitHub</button>
+      <button id="load" type="button" class="secondary">Cargar conversaciones de demo</button>
+      <a class="button secondary" href="/api/export" download="diario-decisiones.json">Exportar JSON</a>
+    </div>
   </form>
-  <button id="load" type="button">Cargar conversaciones de demo</button>
   <p id="feedback" role="status"></p>
   <section aria-labelledby="review-heading">
-    <h2 id="review-heading">Por revisar</h2>
+    <h2 id="review-heading">Por revisar <span id="drafts-count" class="count"></span></h2>
     <div id="drafts"></div>
   </section>
   <section aria-labelledby="published-heading">
-    <h2 id="published-heading">Publicadas</h2>
-    <label>Buscar decisiones publicadas <input id="search" type="search"></label>
+    <h2 id="published-heading">Publicadas <span id="published-count" class="count"></span></h2>
+    <div class="toolbar">
+      <label>Buscar decisiones publicadas <input id="search" type="search"></label>
+      <label class="filter-field">Filtrar por estado
+        <select id="status-filter">
+          <option value="">Todos los estados</option>
+          <option value="confirmada">Confirmadas</option>
+          <option value="pendiente">Pendientes</option>
+        </select>
+      </label>
+    </div>
     <div id="published"></div>
   </section>
 </main>

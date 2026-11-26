@@ -1,49 +1,89 @@
 const feedback = document.querySelector("#feedback");
 const search = document.querySelector("#search");
+const statusFilter = document.querySelector("#status-filter");
 const load = document.querySelector("#load");
 const importForm = document.querySelector("#import");
-let publishedCards = [];
+const draftsCount = document.querySelector("#drafts-count");
+const publishedCount = document.querySelector("#published-count");
 
-function element(tag, text) {
+let publishedCards = [];
+let confirmModelLoad = true;
+const draftEdits = new Map();
+const openDetails = new Set();
+
+function element(tag, text, className = "") {
   const node = document.createElement(tag);
   node.textContent = text;
+  if (className) node.className = className;
   return node;
 }
 
 async function request(method, data, path = "/api/cards") {
   const options = { method };
-  if (data) {
+  if (data !== undefined) {
     options.headers = { "Content-Type": "application/json" };
     options.body = JSON.stringify(data);
   }
   const response = await fetch(path, options);
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  const raw = await response.text();
+  let result = null;
+  if (raw) {
+    try {
+      result = JSON.parse(raw);
+    } catch {
+      result = null;
+    }
+  }
+  if (!response.ok) {
+    throw new Error(result?.error || `Error HTTP ${response.status}.`);
+  }
   return result;
 }
 
 function githubLink(url, label) {
   const link = element("a", label);
-  const target = new URL(url);
-  if (target.origin === "https://github.com") link.href = target.href;
+  try {
+    const target = new URL(url);
+    if (target.origin === "https://github.com") {
+      link.href = target.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+  } catch {
+    // Keep non-clickable text if URL is malformed.
+  }
   return link;
 }
 
-function showEvidence(container, evidence) {
+function showEvidence(container, evidence, onRemove = null) {
   container.replaceChildren();
   if (!evidence.length) return;
   container.append(element("p", "Mensajes citados"));
-  const list = element("ul", "");
+  const list = element("ul", "", "evidence-list");
   evidence.forEach((url, index) => {
     const item = element("li", "");
-    item.append(githubLink(url, `Abrir fuente ${index + 1} en GitHub`));
+    const row = element("span", "", "evidence-item");
+    row.append(githubLink(url, `Abrir fuente ${index + 1} en GitHub`));
+    if (onRemove) {
+      const remove = element("button", "Quitar", "secondary small");
+      remove.type = "button";
+      remove.addEventListener("click", () => onRemove(url));
+      row.append(remove);
+    }
+    item.append(row);
     list.append(item);
   });
   container.append(list);
 }
 
-function sourceDetails(source) {
+function sourceDetails(cardId, source, evidenceController = null) {
   const details = element("details", "");
+  if (openDetails.has(cardId)) details.open = true;
+  details.addEventListener("toggle", () => {
+    if (details.open) openDetails.add(cardId);
+    else openDetails.delete(cardId);
+  });
+
   const label = source.url ? "Conversación de GitHub" : "Conversación de demo";
   details.append(element("summary", `${label} · ${source.tipo} #${source.numero}`));
   if (source.url) details.append(githubLink(source.url, "Abrir hilo original"));
@@ -54,8 +94,22 @@ function sourceDetails(source) {
       continue;
     }
     const item = element("li", "");
-    item.append(githubLink(message.url, message.author || "GitHub"));
-    if (message.event) item.append(document.createTextNode(` · ${message.event}`));
+    const header = element("div", "", "message-header");
+    header.append(githubLink(message.url, message.author || "GitHub"));
+    if (message.event) header.append(document.createTextNode(` · ${message.event}`));
+    if (evidenceController && message.url) {
+      const toggleLabel = element("label", "", "cite-toggle");
+      const checkbox = element("input", "");
+      checkbox.type = "checkbox";
+      checkbox.dataset.evidenceUrl = message.url;
+      checkbox.checked = evidenceController.has(message.url);
+      checkbox.addEventListener("change", () => {
+        evidenceController.toggle(message.url, checkbox.checked);
+      });
+      toggleLabel.append(checkbox, document.createTextNode("Citar"));
+      header.append(toggleLabel);
+    }
+    item.append(header);
     if (message.text) item.append(element("p", message.text));
     messages.append(item);
   }
@@ -69,95 +123,225 @@ function field(labelText, control) {
   return label;
 }
 
+function statusBadge(status) {
+  return element("span", status, `badge badge-${status}`);
+}
+
 async function save(data, message) {
   try {
     await request("PUT", data);
+    draftEdits.delete(data.id);
     await refresh();
     feedback.textContent = message;
+    return true;
+  } catch (error) {
+    feedback.textContent = error.message;
+    return false;
+  }
+}
+
+async function removeCard(cardId) {
+  try {
+    await request("DELETE", { id: cardId });
+    draftEdits.delete(cardId);
+    openDetails.delete(cardId);
+    await refresh();
+    feedback.textContent = "Ficha eliminada.";
   } catch (error) {
     feedback.textContent = error.message;
   }
 }
 
 function draftCard(card) {
+  const savedDraft = draftEdits.get(card.id);
+  const initial = savedDraft || {
+    title: card.title,
+    reason: card.reason,
+    status: card.status,
+    evidence: [...card.evidence],
+  };
+
   const article = element("article", "");
   const form = element("form", "");
   const title = element("input", "");
-  title.value = card.title;
+  title.value = initial.title;
   title.required = true;
   title.maxLength = 200;
+
   const reason = element("textarea", "");
-  reason.value = card.reason;
+  reason.value = initial.reason;
   reason.rows = 3;
   reason.maxLength = 4000;
+
   const status = element("select", "");
   for (const value of ["confirmada", "pendiente"]) status.append(new Option(value, value));
-  status.value = card.status;
-  const saveButton = element("button", "Guardar borrador");
-  const publishButton = element("button", "Publicar");
-  let evidence = card.evidence;
+  status.value = initial.status;
+
+  let evidence = [...initial.evidence];
   const citations = element("div", "");
-  showEvidence(citations, evidence);
-  form.append(field("Decisión", title), field("Motivo", reason), field("Estado", status),
-    saveButton, publishButton);
-  const generate = element("button", "Proponer ficha con IA");
+
+  function recordEdits() {
+    draftEdits.set(card.id, {
+      title: title.value,
+      reason: reason.value,
+      status: status.value,
+      evidence: [...evidence],
+    });
+  }
+
+  function syncEvidenceUI() {
+    const allowed = new Set(evidence);
+    showEvidence(citations, evidence, card.source.url ? (url) => setEvidenceUrl(url, false) : null);
+    for (const checkbox of article.querySelectorAll("input[data-evidence-url]")) {
+      checkbox.checked = allowed.has(checkbox.dataset.evidenceUrl);
+    }
+  }
+
+  function setEvidenceUrl(url, included) {
+    if (included) {
+      if (!evidence.includes(url)) evidence = [...evidence, url];
+    } else {
+      evidence = evidence.filter((item) => item !== url);
+    }
+    recordEdits();
+    syncEvidenceUI();
+  }
+
+  title.addEventListener("input", recordEdits);
+  reason.addEventListener("input", recordEdits);
+  status.addEventListener("change", recordEdits);
+
+  const saveButton = element("button", "Guardar borrador", "secondary");
+  const publishButton = element("button", "Publicar");
+  const generate = element("button", "Proponer ficha con IA", "secondary");
+  const deleteButton = element("button", "Eliminar", "danger");
+  deleteButton.type = "button";
+
+  const controls = [saveButton, publishButton, deleteButton];
+  const actions = element("div", "", "actions");
+  actions.append(saveButton, publishButton);
+
   if (card.source.url) {
     generate.type = "button";
+    controls.push(generate);
     generate.addEventListener("click", async () => {
-      if (!window.confirm("Comprueba en el panel que la torre está libre y tiene RAM y VRAM disponibles. ¿Autorizas usar la GPU para esta ficha, incluso si hay que cargar el modelo?")) return;
-      generate.disabled = saveButton.disabled = publishButton.disabled = true;
+      if (
+        confirmModelLoad &&
+        !window.confirm(
+          "Comprueba en el panel que la torre está libre y tiene RAM y VRAM disponibles. " +
+          "¿Autorizas usar la GPU para esta ficha, incluso si hay que cargar el modelo?"
+        )
+      ) {
+        return;
+      }
+      controls.forEach((btn) => { btn.disabled = true; });
       feedback.textContent = "Generando una propuesta…";
       try {
         const proposal = await request("POST", { id: card.id, allow_model_load: true }, "/api/propose");
         title.value = proposal.title;
         reason.value = proposal.reason;
         status.value = proposal.status;
-        evidence = proposal.evidence;
-        showEvidence(citations, evidence);
+        evidence = [...proposal.evidence];
+        recordEdits();
+        syncEvidenceUI();
         feedback.textContent = "Propuesta lista para revisar y guardar.";
       } catch (error) {
         feedback.textContent = error.message;
       } finally {
-        generate.disabled = saveButton.disabled = publishButton.disabled = false;
+        controls.forEach((btn) => { btn.disabled = false; });
       }
     });
-    form.append(generate);
+    actions.append(generate);
   }
+
+  deleteButton.addEventListener("click", async () => {
+    if (!window.confirm("¿Eliminar esta ficha?")) return;
+    controls.forEach((btn) => { btn.disabled = true; });
+    try {
+      await removeCard(card.id);
+    } finally {
+      controls.forEach((btn) => { btn.disabled = false; });
+    }
+  });
+  actions.append(deleteButton);
+
+  form.append(field("Decisión", title), field("Motivo", reason), field("Estado", status), actions);
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const published = event.submitter === publishButton;
-    const data = { id: card.id, title: title.value, reason: reason.value, status: status.value, published, evidence };
-    generate.disabled = saveButton.disabled = publishButton.disabled = true;
+    const data = {
+      id: card.id,
+      title: title.value,
+      reason: reason.value,
+      status: status.value,
+      published,
+      evidence,
+    };
+    controls.forEach((btn) => { btn.disabled = true; });
     try {
       await save(data, published ? "Ficha publicada." : "Borrador guardado.");
     } finally {
-      generate.disabled = saveButton.disabled = publishButton.disabled = false;
+      controls.forEach((btn) => { btn.disabled = false; });
     }
   });
-  article.append(form, citations, sourceDetails(card.source));
+
+  const evidenceController = card.source.url
+    ? {
+        has: (url) => evidence.includes(url),
+        toggle: (url, checked) => setEvidenceUrl(url, checked),
+      }
+    : null;
+
+  article.append(form, citations, sourceDetails(card.id, card.source, evidenceController));
+  syncEvidenceUI();
   return article;
 }
 
 function publishedCard(card) {
   const article = element("article", "");
-  const edit = element("button", "Volver a borrador");
+  const edit = element("button", "Volver a borrador", "secondary");
   edit.type = "button";
-  edit.addEventListener("click", () => save({ ...card, published: false }, "Ficha devuelta a revisión."));
-  article.append(element("h3", card.title), element("p", `Estado: ${card.status}`));
+  edit.addEventListener("click", async () => {
+    edit.disabled = true;
+    try {
+      await save(
+        {
+          id: card.id,
+          title: card.title,
+          reason: card.reason,
+          status: card.status,
+          published: false,
+          evidence: card.evidence,
+        },
+        "Ficha devuelta a revisión."
+      );
+    } finally {
+      edit.disabled = false;
+    }
+  });
+  article.append(element("h3", card.title), statusBadge(card.status));
   if (card.reason) article.append(element("p", card.reason));
   const citations = element("div", "");
   showEvidence(citations, card.evidence);
-  article.append(citations, sourceDetails(card.source), edit);
+  const actions = element("div", "", "actions");
+  actions.append(edit);
+  article.append(citations, sourceDetails(card.id, card.source), actions);
   return article;
 }
 
 function renderPublished() {
   const normalize = (value) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-  const terms = normalize(search.value.trim()).split(/\s+/);
+  const terms = normalize(search.value.trim()).split(/\s+/).filter(Boolean);
+  const requiredStatus = statusFilter.value;
   const matches = publishedCards.filter((card) => {
+    if (requiredStatus && card.status !== requiredStatus) return false;
     const text = normalize(`${card.title} ${card.reason} ${card.status}`);
     return terms.every((term) => text.includes(term));
   });
+  publishedCount.textContent = matches.length === publishedCards.length
+    ? `(${publishedCards.length})`
+    : `(${matches.length} de ${publishedCards.length})`;
   document.querySelector("#published").replaceChildren(
     ...(matches.length ? matches.map(publishedCard) : [element("p", "Sin fichas publicadas que coincidan.")])
   );
@@ -167,6 +351,11 @@ async function refresh() {
   const cards = await request("GET");
   const drafts = cards.filter((card) => !card.published);
   publishedCards = cards.filter((card) => card.published);
+  const draftIds = new Set(drafts.map((card) => card.id));
+  for (const id of draftEdits.keys()) {
+    if (!draftIds.has(id)) draftEdits.delete(id);
+  }
+  draftsCount.textContent = `(${drafts.length})`;
   document.querySelector("#drafts").replaceChildren(
     ...(drafts.length ? drafts.map(draftCard) : [element("p", "Sin fichas por revisar.")])
   );
@@ -205,4 +394,12 @@ importForm.addEventListener("submit", async (event) => {
 });
 
 search.addEventListener("input", renderPublished);
+statusFilter.addEventListener("change", renderPublished);
+request("GET", undefined, "/api/config")
+  .then((config) => {
+    if (config && typeof config.confirm_model_load === "boolean") {
+      confirmModelLoad = config.confirm_model_load;
+    }
+  })
+  .catch(() => {});
 refresh().catch((error) => { feedback.textContent = error.message; });

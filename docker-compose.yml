@@ -1,0 +1,20 @@
+services:
+  diario:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${DIARIO_PORT:-8000}:8000"
+    environment:
+      DIARIO_HOST: "0.0.0.0"
+      DIARIO_PORT: "8000"
+      DIARIO_DB: "/data/diario.sqlite3"
+      DIARIO_USER: "${DIARIO_USER:-admin}"
+      DIARIO_PASSWORD: "${DIARIO_PASSWORD:-}"
+      GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
+      DIARIO_TORETO_URL: "${DIARIO_TORETO_URL:-}"
+      DIARIO_TORETO_TOKEN: "${DIARIO_TORETO_TOKEN:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      DIARIO_AI_MODEL: "${DIARIO_AI_MODEL:-gpt-4.1-mini}"
+      OPENAI_BASE_URL: "${OPENAI_BASE_URL:-https://api.openai.com/v1}"
+    volumes:
+      - ./data:/data

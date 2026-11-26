@@ -1,6 +1,7 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$WebView2SdkPath,
-    [string]$OutputPath = (Join-Path $PSScriptRoot 'dist')
+    [string]$OutputPath = (Join-Path $PSScriptRoot 'dist'),
+    [switch]$BundleApp
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,3 +21,11 @@ $exe = Join-Path $OutputPath 'Diario de decisiones.exe'
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Security.dll "/reference:$core" "/reference:$forms" "/out:$exe" $source
 if ($LASTEXITCODE -ne 0) { throw "La compilación falló con código $LASTEXITCODE." }
 Copy-Item -LiteralPath $core, $forms, $loader -Destination $OutputPath
+
+if ($BundleApp) {
+    $root = Split-Path -Parent $PSScriptRoot
+    foreach ($asset in @('app.py', 'integrations.py', 'index.html', 'app.js', '.env.example')) {
+        Copy-Item -LiteralPath (Join-Path $root $asset) -Destination $OutputPath -Force
+    }
+    Copy-Item -LiteralPath (Join-Path $root 'demo') -Destination (Join-Path $OutputPath 'demo') -Recurse -Force
+}
