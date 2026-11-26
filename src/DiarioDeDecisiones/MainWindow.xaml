@@ -1,0 +1,319 @@
+<Window x:Class="DiarioDeDecisiones.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Diario de decisiones"
+        Icon="Assets/diario.ico"
+        Width="1220"
+        Height="820"
+        MinWidth="880"
+        MinHeight="580"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource PaperBrush}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header & Portable Toolbar -->
+        <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrushSoft}"
+                BorderThickness="0,0,0,1" Padding="18,12">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Diario de decisiones" FontFamily="Georgia" FontSize="22" FontWeight="Bold"
+                               Foreground="{StaticResource InkBrush}" VerticalAlignment="Center"/>
+                    <Border x:Name="ModeBadge" Background="{StaticResource SecondaryBgBrush}"
+                            BorderBrush="{StaticResource SecondaryBorderBrush}" BorderThickness="1"
+                            CornerRadius="12" Padding="10,3" Margin="14,0,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="ModeBadgeText" FontSize="12" Foreground="{StaticResource InkBrush}"
+                                   Text="Archivo local"/>
+                    </Border>
+                </StackPanel>
+
+                <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <Button x:Name="OpenJournalButton" Content="Abrir…" Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,6,0" Click="OpenJournalButton_Click"/>
+                    <Button x:Name="RecentButton" Content="Recientes ▾" Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,6,0" Click="RecentButton_Click"/>
+                    <Button x:Name="SaveAsButton" Content="Guardar como…" Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,6,0" Click="SaveAsButton_Click"/>
+                    <Button x:Name="ImportBackupButton" Content="Importar JSON…" Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,6,0" Click="ImportBackupButton_Click"/>
+                    <Button x:Name="ExportAllAdrButton" Content="Exportar ADRs…" Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,6,0" Click="ExportAllAdrButton_Click"/>
+                    <Button x:Name="LoadDemoButton" Content="Demo" Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,6,0" Click="LoadDemoButton_Click"/>
+                    <Button x:Name="SettingsButton" Content="Ajustes…" Style="{StaticResource SecondaryButton}"
+                            Click="SettingsButton_Click"/>
+                </WrapPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Quick GitHub Import Strip -->
+        <Border Grid.Row="1" Background="#F1EFE6" BorderBrush="{StaticResource BorderBrushSoft}"
+                BorderThickness="0,0,0,1" Padding="18,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="GitHub:" FontWeight="SemiBold" VerticalAlignment="Center"
+                           Margin="0,0,10,0" Foreground="{StaticResource InkBrush}"/>
+                <TextBox x:Name="GitHubUrlBox" Grid.Column="1" VerticalContentAlignment="Center"
+                         ToolTip="Pega la URL HTTPS de un issue o pull request de GitHub"
+                         KeyDown="GitHubUrlBox_KeyDown"/>
+                <Button x:Name="ImportUrlButton" Grid.Column="2" Content="Importar URL" Margin="8,0,0,0"
+                        Click="ImportUrlButton_Click"/>
+                <Button x:Name="ImportRepoButton" Grid.Column="3" Content="Importar repo…" Style="{StaticResource SecondaryButton}"
+                        Margin="6,0,0,0" Click="ImportRepoButton_Click"/>
+            </Grid>
+        </Border>
+
+        <!-- Main Master-Detail Workspace -->
+        <Grid Grid.Row="2" Margin="14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="360" MinWidth="260"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="*" MinWidth="420"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Pane: Filters & Card List -->
+            <Border Grid.Column="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrushSoft}"
+                    BorderThickness="1" CornerRadius="8" Padding="12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBox x:Name="SearchBox" Grid.Row="0" Margin="0,0,0,8"
+                             ToolTip="Buscar por título, motivo, estado o repositorio"
+                             TextChanged="FilterChanged"/>
+
+                    <Grid Grid.Row="1" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="StageFilterCombo" Grid.Column="0" SelectedIndex="0" SelectionChanged="FilterChanged">
+                            <ComboBoxItem Content="Todas las fases" Tag="all"/>
+                            <ComboBoxItem Content="Por revisar" Tag="draft"/>
+                            <ComboBoxItem Content="Publicadas" Tag="published"/>
+                        </ComboBox>
+                        <ComboBox x:Name="StatusFilterCombo" Grid.Column="2" SelectedIndex="0" SelectionChanged="FilterChanged">
+                            <ComboBoxItem Content="Todos los estados" Tag=""/>
+                            <ComboBoxItem Content="Confirmada" Tag="confirmada"/>
+                            <ComboBoxItem Content="Pendiente" Tag="pendiente"/>
+                        </ComboBox>
+                    </Grid>
+
+                    <DockPanel Grid.Row="2" Margin="0,0,0,8">
+                        <ComboBox x:Name="RepoFilterCombo" DockPanel.Dock="Left" Width="210"
+                                  SelectionChanged="FilterChanged"/>
+                        <TextBlock x:Name="CardsCountText" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                   HorizontalAlignment="Right" Foreground="{StaticResource MutedInkBrush}" FontSize="12"/>
+                    </DockPanel>
+
+                    <ListBox x:Name="CardsListBox" Grid.Row="3" BorderThickness="0" Background="Transparent"
+                             HorizontalContentAlignment="Stretch"
+                             SelectionChanged="CardsListBox_SelectionChanged">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="0,0,0,6"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="CardBorder" Background="#FAF9F5"
+                                                    BorderBrush="{StaticResource BorderBrushSoft}"
+                                                    BorderThickness="1" CornerRadius="6" Padding="10,8">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="CardBorder" Property="Background" Value="#EAF3EE"/>
+                                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{StaticResource PrimaryBrush}"/>
+                                                    <Setter TargetName="CardBorder" Property="BorderThickness" Value="1.5"/>
+                                                </Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="#8DA89B"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13.5"
+                                               Foreground="{StaticResource InkBrush}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Subtitle}" FontSize="11.5"
+                                               Foreground="{StaticResource MutedInkBrush}" Margin="0,2,0,5"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border CornerRadius="9" Padding="7,1" Margin="0,0,6,0">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{StaticResource PendienteBgBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Status}" Value="confirmada">
+                                                            <Setter Property="Background" Value="{StaticResource ConfirmadaBgBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding Status}" FontSize="11" FontWeight="SemiBold">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{StaticResource PendienteInkBrush}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Status}" Value="confirmada">
+                                                                <Setter Property="Foreground" Value="{StaticResource ConfirmadaInkBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                        <Border Background="{StaticResource SecondaryBgBrush}" CornerRadius="9" Padding="7,1">
+                                            <TextBlock Text="{Binding StageLabel}" FontSize="11" Foreground="{StaticResource MutedInkBrush}"/>
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+
+            <GridSplitter Grid.Column="1" Width="10" HorizontalAlignment="Stretch" Background="Transparent"/>
+
+            <!-- Right Pane: Detail Editor & Thread Viewer -->
+            <Border Grid.Column="2" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrushSoft}"
+                    BorderThickness="1" CornerRadius="8" Padding="18">
+                <Grid>
+                    <!-- Empty State -->
+                    <StackPanel x:Name="EmptyStatePanel" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440">
+                        <TextBlock Text="Sin ficha seleccionada" FontFamily="Georgia" FontSize="20"
+                                   Foreground="{StaticResource InkBrush}" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                        <TextBlock TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource MutedInkBrush}"
+                                   Text="Pega la URL de un issue o pull request de GitHub arriba, importa varios de un repositorio, abre un diario guardado o carga los casos de demo para empezar."/>
+                    </StackPanel>
+
+                    <!-- Editor & Thread ScrollView -->
+                    <ScrollViewer x:Name="DetailScrollViewer" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <!-- Card Header -->
+                            <DockPanel Margin="0,0,0,10">
+                                <TextBlock x:Name="DetailHeading" DockPanel.Dock="Left" FontFamily="Georgia" FontSize="18"
+                                           Foreground="{StaticResource InkBrush}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="DetailUpdatedText" DockPanel.Dock="Right" FontSize="12"
+                                           Foreground="{StaticResource MutedInkBrush}" VerticalAlignment="Center"/>
+                            </DockPanel>
+
+                            <!-- Decision Fields -->
+                            <TextBlock Text="Decisión (máx. 200 caracteres)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
+                            <TextBox x:Name="TitleBox" MaxLength="200" Margin="0,0,0,10"/>
+
+                            <TextBlock Text="Motivo (vacío si no consta en la conversación)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
+                            <TextBox x:Name="ReasonBox" MaxLength="4000" AcceptsReturn="True" TextWrapping="Wrap"
+                                     MinHeight="78" MaxHeight="180" VerticalScrollBarVisibility="Auto" Margin="0,0,0,10"/>
+
+                            <DockPanel Margin="0,0,0,12">
+                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="Estado:" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <ComboBox x:Name="CardStatusCombo" Width="150">
+                                        <ComboBoxItem Content="confirmada" Tag="confirmada"/>
+                                        <ComboBoxItem Content="pendiente" Tag="pendiente"/>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
+                                    <Button x:Name="SaveDraftButton" Content="Guardar borrador" Style="{StaticResource SecondaryButton}"
+                                            Margin="6,0,0,0" Click="SaveDraftButton_Click"/>
+                                    <Button x:Name="PublishButton" Content="Publicar" Margin="6,0,0,0"
+                                            Click="PublishButton_Click"/>
+                                    <Button x:Name="UnpublishButton" Content="Volver a borrador" Style="{StaticResource SecondaryButton}"
+                                            Margin="6,0,0,0" Visibility="Collapsed" Click="UnpublishButton_Click"/>
+                                    <Button x:Name="ExportAdrButton" Content="Exportar ADR" Style="{StaticResource SecondaryButton}"
+                                            Margin="6,0,0,0" Click="ExportAdrButton_Click"/>
+                                    <Button x:Name="DeleteCardButton" Content="Eliminar" Style="{StaticResource DangerButton}"
+                                            Margin="6,0,0,0" Click="DeleteCardButton_Click"/>
+                                </WrapPanel>
+                            </DockPanel>
+
+                            <!-- AI Consultation Strip (Eliminity copy/paste + direct Toreto/OpenAI) -->
+                            <Border x:Name="AiPanel" Background="#F4F8F5" BorderBrush="#CBE0D4" BorderThickness="1"
+                                    CornerRadius="6" Padding="12,10" Margin="0,0,0,14">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Left" Text="Asistencia IA:" FontWeight="SemiBold"
+                                               Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <WrapPanel>
+                                        <Button x:Name="CopyAiPromptButton" Content="Copiar consulta IA" Style="{StaticResource SecondaryButton}"
+                                                Margin="0,0,6,0" ToolTip="Copia el hilo y el esquema JSON para pegarlo en cualquier chat de IA (sin API ni GPU)"
+                                                Click="CopyAiPromptButton_Click"/>
+                                        <Button x:Name="ImportAiResponseButton" Content="Importar respuesta IA…" Style="{StaticResource SecondaryButton}"
+                                                Margin="0,0,6,0" ToolTip="Pega y valida el JSON devuelto por tu sesión de IA"
+                                                Click="ImportAiResponseButton_Click"/>
+                                        <Button x:Name="DirectAiButton" Content="Proponer con IA"
+                                                ToolTip="Usa Toreto o el proveedor OpenAI configurado en Ajustes"
+                                                Click="DirectAiButton_Click"/>
+                                    </WrapPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <!-- Cited Evidence Section -->
+                            <Border x:Name="EvidenceBorder" Background="#FAF9F5" BorderBrush="{StaticResource BorderBrushSoft}"
+                                    BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,14">
+                                <StackPanel>
+                                    <TextBlock Text="Mensajes citados como evidencia" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
+                                    <TextBlock x:Name="NoEvidenceText" Text="Sin citas seleccionadas. Marca «Citar» en los mensajes del hilo de abajo."
+                                               Foreground="{StaticResource MutedInkBrush}" FontSize="12"/>
+                                    <StackPanel x:Name="EvidenceLinksPanel"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Original Thread Viewer -->
+                            <Border Background="#FAF9F5" BorderBrush="{StaticResource BorderBrushSoft}"
+                                    BorderThickness="1" CornerRadius="6" Padding="12,10">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock x:Name="ThreadHeaderTitle" DockPanel.Dock="Left" FontWeight="SemiBold" FontSize="13.5"
+                                                   VerticalAlignment="Center"/>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button x:Name="RefreshThreadButton" Content="Actualizar hilo" Style="{StaticResource SmallSecondaryButton}"
+                                                    Margin="0,0,6,0" Click="RefreshThreadButton_Click"/>
+                                            <Button x:Name="OpenInBrowserButton" Content="Abrir en GitHub" Style="{StaticResource SmallSecondaryButton}"
+                                                    Click="OpenInBrowserButton_Click"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <StackPanel x:Name="MessagesPanel"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Status Bar -->
+        <Border Grid.Row="3" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrushSoft}"
+                BorderThickness="0,1,0,0" Padding="16,6">
+            <DockPanel>
+                <ProgressBar x:Name="BusyProgress" DockPanel.Dock="Right" Width="140" Height="12"
+                             IsIndeterminate="True" Visibility="Collapsed" VerticalAlignment="Center"/>
+                <TextBlock x:Name="StatusText" Text="Listo." Foreground="{StaticResource MutedInkBrush}"
+                           FontSize="12.5" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

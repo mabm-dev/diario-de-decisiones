@@ -51,6 +51,8 @@
       <button>Importar de GitHub</button>
       <button id="load" type="button" class="secondary">Cargar conversaciones de demo</button>
       <a class="button secondary" href="/api/export" download="diario-decisiones.json">Exportar JSON</a>
+      <button id="import-backup-btn" type="button" class="secondary">Importar JSON</button>
+      <input id="import-backup-file" type="file" accept="application/json,.json" hidden>
     </div>
   </form>
   <p id="feedback" role="status"></p>
@@ -62,6 +64,11 @@
     <h2 id="published-heading">Publicadas <span id="published-count" class="count"></span></h2>
     <div class="toolbar">
       <label>Buscar decisiones publicadas <input id="search" type="search"></label>
+      <label class="filter-field">Repositorio
+        <select id="repo-filter">
+          <option value="">Todos los repos</option>
+        </select>
+      </label>
       <label class="filter-field">Filtrar por estado
         <select id="status-filter">
           <option value="">Todos los estados</option>

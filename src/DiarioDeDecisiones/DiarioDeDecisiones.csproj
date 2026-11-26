@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DiarioDeDecisiones</AssemblyName>
+    <RootNamespace>DiarioDeDecisiones</RootNamespace>
+    <ApplicationIcon>Assets\diario.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.3.0</Version>
+    <Product>Diario de decisiones</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\diario.ico" />
+  </ItemGroup>
+</Project>

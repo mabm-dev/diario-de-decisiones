@@ -175,6 +175,7 @@ def import_thread(url):
     return {
         "tipo": "pull_request" if is_pull else "issue",
         "numero": int(number),
+        "repo": f"{owner}/{repo}",
         "title": issue["title"],
         "url": original_url,
         "state": issue.get("state") or "",

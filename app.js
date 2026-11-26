@@ -1,8 +1,11 @@
 const feedback = document.querySelector("#feedback");
 const search = document.querySelector("#search");
+const repoFilter = document.querySelector("#repo-filter");
 const statusFilter = document.querySelector("#status-filter");
 const load = document.querySelector("#load");
 const importForm = document.querySelector("#import");
+const importBackupBtn = document.querySelector("#import-backup-btn");
+const importBackupFile = document.querySelector("#import-backup-file");
 const draftsCount = document.querySelector("#drafts-count");
 const publishedCount = document.querySelector("#published-count");
 
@@ -84,7 +87,7 @@ function sourceDetails(cardId, source, evidenceController = null) {
     else openDetails.delete(cardId);
   });
 
-  const label = source.url ? "Conversación de GitHub" : "Conversación de demo";
+  const label = source.url ? (source.repo || "Conversación de GitHub") : "Conversación de demo";
   details.append(element("summary", `${label} · ${source.tipo} #${source.numero}`));
   if (source.url) details.append(githubLink(source.url, "Abrir hilo original"));
   const messages = element("ol", "");
@@ -97,6 +100,7 @@ function sourceDetails(cardId, source, evidenceController = null) {
     const header = element("div", "", "message-header");
     header.append(githubLink(message.url, message.author || "GitHub"));
     if (message.event) header.append(document.createTextNode(` · ${message.event}`));
+    if (message.date) header.append(document.createTextNode(` · ${message.date.slice(0, 16).replace("T", " ")}`));
     if (evidenceController && message.url) {
       const toggleLabel = element("label", "", "cite-toggle");
       const checkbox = element("input", "");
@@ -223,7 +227,22 @@ function draftCard(card) {
 
   if (card.source.url) {
     generate.type = "button";
-    controls.push(generate);
+    const refreshThreadBtn = element("button", "Actualizar hilo", "secondary");
+    refreshThreadBtn.type = "button";
+    controls.push(generate, refreshThreadBtn);
+    refreshThreadBtn.addEventListener("click", async () => {
+      controls.forEach((btn) => { btn.disabled = true; });
+      feedback.textContent = "Actualizando hilo desde GitHub…";
+      try {
+        await request("POST", { id: card.id }, "/api/refresh");
+        await refresh();
+        feedback.textContent = "Hilo actualizado desde GitHub.";
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        controls.forEach((btn) => { btn.disabled = false; });
+      }
+    });
     generate.addEventListener("click", async () => {
       if (
         confirmModelLoad &&
@@ -251,7 +270,7 @@ function draftCard(card) {
         controls.forEach((btn) => { btn.disabled = false; });
       }
     });
-    actions.append(generate);
+    actions.append(generate, refreshThreadBtn);
   }
 
   deleteButton.addEventListener("click", async () => {
@@ -298,6 +317,34 @@ function draftCard(card) {
   return article;
 }
 
+function downloadAdr(card) {
+  const slug = card.title.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "decision";
+  const lines = [
+    `# ${card.id}. ${card.title}`,
+    "",
+    `- **Estado**: ${card.status}`,
+    ...(card.source.repo ? [`- **Repositorio**: ${card.source.repo}`] : []),
+    ...(card.source.url ? [`- **Hilo original**: ${card.source.url}`] : []),
+    ...(card.updated_at ? [`- **Actualizada**: ${card.updated_at}`] : []),
+    "",
+    "## Motivo",
+    "",
+    card.reason || "_Sin motivo registrado en la conversación._",
+    "",
+    "## Evidencia",
+    "",
+    ...(card.evidence.length ? card.evidence.map((u) => `- ${u}`) : ["_Sin citas registradas._"]),
+    "",
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `${String(card.id).padStart(4, "0")}-${slug}.md`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
 function publishedCard(card) {
   const article = element("article", "");
   const edit = element("button", "Volver a borrador", "secondary");
@@ -320,23 +367,36 @@ function publishedCard(card) {
       edit.disabled = false;
     }
   });
+  const exportAdr = element("button", "Exportar ADR (.md)", "secondary");
+  exportAdr.type = "button";
+  exportAdr.addEventListener("click", () => downloadAdr(card));
   article.append(element("h3", card.title), statusBadge(card.status));
   if (card.reason) article.append(element("p", card.reason));
   const citations = element("div", "");
   showEvidence(citations, card.evidence);
   const actions = element("div", "", "actions");
-  actions.append(edit);
+  actions.append(edit, exportAdr);
   article.append(citations, sourceDetails(card.id, card.source), actions);
   return article;
+}
+
+function syncRepoFilterOptions() {
+  const previous = repoFilter.value;
+  const repos = [...new Set(publishedCards.map((c) => c.source.repo || "demo"))].sort();
+  repoFilter.replaceChildren(new Option("Todos los repos", ""));
+  for (const repo of repos) repoFilter.append(new Option(repo, repo));
+  repoFilter.value = repos.includes(previous) ? previous : "";
 }
 
 function renderPublished() {
   const normalize = (value) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
   const terms = normalize(search.value.trim()).split(/\s+/).filter(Boolean);
   const requiredStatus = statusFilter.value;
+  const requiredRepo = repoFilter.value;
   const matches = publishedCards.filter((card) => {
     if (requiredStatus && card.status !== requiredStatus) return false;
-    const text = normalize(`${card.title} ${card.reason} ${card.status}`);
+    if (requiredRepo && (card.source.repo || "demo") !== requiredRepo) return false;
+    const text = normalize(`${card.title} ${card.reason} ${card.status} ${card.source.repo || ""}`);
     return terms.every((term) => text.includes(term));
   });
   publishedCount.textContent = matches.length === publishedCards.length
@@ -359,6 +419,7 @@ async function refresh() {
   document.querySelector("#drafts").replaceChildren(
     ...(drafts.length ? drafts.map(draftCard) : [element("p", "Sin fichas por revisar.")])
   );
+  syncRepoFilterOptions();
   renderPublished();
 }
 
@@ -393,7 +454,27 @@ importForm.addEventListener("submit", async (event) => {
   }
 });
 
+importBackupBtn.addEventListener("click", () => importBackupFile.click());
+importBackupFile.addEventListener("change", async () => {
+  const file = importBackupFile.files?.[0];
+  importBackupFile.value = "";
+  if (!file) return;
+  importBackupBtn.disabled = true;
+  feedback.textContent = "Importando copia JSON…";
+  try {
+    const parsed = JSON.parse(await file.text());
+    const result = await request("POST", parsed, "/api/import-backup");
+    await refresh();
+    feedback.textContent = `Copia importada (${result.imported} fichas).`;
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    importBackupBtn.disabled = false;
+  }
+});
+
 search.addEventListener("input", renderPublished);
+repoFilter.addEventListener("change", renderPublished);
 statusFilter.addEventListener("change", renderPublished);
 request("GET", undefined, "/api/config")
   .then((config) => {

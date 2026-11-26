@@ -6,8 +6,10 @@ import os
 import sqlite3
 import threading
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 from socketserver import ThreadingMixIn
+from urllib.parse import urlsplit
 from wsgiref.simple_server import WSGIServer, make_server
 
 from integrations import IntegrationError, ai_provider_mode, import_thread, propose_card
@@ -23,6 +25,10 @@ _INITIALIZED_DBS = set()
 
 class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
+
+
+def _utc_now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def load_dotenv(path=None):
@@ -56,12 +62,15 @@ def init_db(db_path=None):
                     reason TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL CHECK(status IN ('confirmada', 'pendiente')),
                     published INTEGER NOT NULL DEFAULT 0,
-                    source_snapshot TEXT
+                    source_snapshot TEXT,
+                    updated_at TEXT NOT NULL DEFAULT ''
                 )
             """)
             columns = {row[1] for row in database.execute("PRAGMA table_info(cards)")}
             if "source_snapshot" not in columns:
                 database.execute("ALTER TABLE cards ADD COLUMN source_snapshot TEXT")
+            if "updated_at" not in columns:
+                database.execute("ALTER TABLE cards ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
             database.execute("""
                 CREATE TABLE IF NOT EXISTS github_sources (
                     card_id INTEGER PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
@@ -84,12 +93,12 @@ def connect():
     return database
 
 
-def read_json(environ):
+def read_json(environ, max_size=32768):
     content_type = environ.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower()
     if content_type != "application/json":
         raise ValueError("Se esperaba una solicitud JSON.")
     size = int(environ.get("CONTENT_LENGTH") or "0")
-    if not 0 < size <= 32768:
+    if not 0 < size <= max_size:
         raise ValueError("El tamaño de la solicitud no es válido.")
     data = json.loads(environ["wsgi.input"].read(size))
     if not isinstance(data, dict):
@@ -127,6 +136,41 @@ def _is_authorized(environ):
     return hmac.compare_digest(user, expected_user) and hmac.compare_digest(provided_password, password)
 
 
+def _passes_csrf_check(environ):
+    fetch_site = environ.get("HTTP_SEC_FETCH_SITE", "").strip().lower()
+    if fetch_site == "cross-site":
+        return False
+    origin = environ.get("HTTP_ORIGIN", "").strip()
+    if not origin:
+        return True
+    if origin.lower() == "null":
+        return False
+    host = (environ.get("HTTP_X_FORWARDED_HOST") or environ.get("HTTP_HOST") or "").split(",", 1)[0].strip().lower()
+    if not host:
+        return True
+    try:
+        parsed_origin = urlsplit(origin)
+    except ValueError:
+        return False
+    return parsed_origin.netloc.lower() == host
+
+
+def _extract_repo_from_source(source):
+    if not isinstance(source, dict):
+        return ""
+    if source.get("repo"):
+        return str(source["repo"])
+    url = source.get("url") or ""
+    if url:
+        try:
+            parts = [p for p in urlsplit(url).path.split("/") if p]
+            if len(parts) >= 2:
+                return f"{parts[0]}/{parts[1]}"
+        except ValueError:
+            pass
+    return ""
+
+
 def _fetch_cards(database):
     conversations = None
     rows = database.execute(
@@ -150,10 +194,126 @@ def _fetch_cards(database):
                 "numero": card["id"],
                 "mensajes": [],
             }
-        message_urls = {item["url"] for item in card["source"]["mensajes"]} if conversation else set()
+        if "repo" not in card["source"]:
+            repo = _extract_repo_from_source(card["source"])
+            if repo:
+                card["source"]["repo"] = repo
+        message_urls = {
+            item["url"] for item in card["source"].get("mensajes", [])
+            if isinstance(item, dict) and item.get("url")
+        } if conversation else set()
         card["evidence"] = [url for url in json.loads(card["evidence"] or "[]") if url in message_urls]
         cards.append(card)
     return cards
+
+
+def _upsert_github_thread(database, source):
+    identity = source["url"].lower()
+    existing = database.execute(
+        "SELECT card_id FROM github_sources WHERE identity = ?", (identity,)
+    ).fetchone()
+    serialized = json.dumps(source, ensure_ascii=False)
+    now = _utc_now()
+    if existing:
+        card_id = existing["card_id"]
+        database.execute(
+            "UPDATE github_sources SET conversation = ? WHERE card_id = ?",
+            (serialized, card_id),
+        )
+        database.execute("UPDATE cards SET updated_at = ? WHERE id = ?", (now, card_id))
+        return card_id
+    demo_items = _load_demo_conversations()
+    demo_max = max(demo_items, default=0)
+    cursor = database.execute(
+        "INSERT INTO cards(id, title, status, updated_at) "
+        "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, 'pendiente', ? FROM cards",
+        (demo_max, source["title"][:200], now),
+    )
+    card_id = cursor.lastrowid
+    database.execute(
+        "INSERT INTO github_sources(card_id, identity, conversation) VALUES (?, ?, ?)",
+        (card_id, identity, serialized),
+    )
+    return card_id
+
+
+def _import_backup_cards(database, raw_cards):
+    if not isinstance(raw_cards, list) or len(raw_cards) > 2000:
+        raise ValueError("El archivo de copia no contiene una lista válida de fichas.")
+    imported = 0
+    for item in raw_cards:
+        if not isinstance(item, dict):
+            raise ValueError("Formato de ficha inválido en la copia.")
+        title = item.get("title")
+        reason = item.get("reason", "")
+        status = item.get("status")
+        published = bool(item.get("published", False))
+        source = item.get("source")
+        evidence = item.get("evidence", [])
+        updated_at = item.get("updated_at") or _utc_now()
+        if (
+            not isinstance(title, str) or not 0 < len(title.strip()) <= 200
+            or not isinstance(reason, str) or len(reason) > 4000
+            or status not in ("confirmada", "pendiente")
+            or not isinstance(source, dict)
+            or not isinstance(evidence, list)
+            or any(not isinstance(u, str) for u in evidence)
+        ):
+            raise ValueError("Una de las fichas de la copia no cumple las validaciones.")
+        source_url = source.get("url")
+        if isinstance(source_url, str) and source_url.strip():
+            valid_urls = {
+                m["url"] for m in source.get("mensajes", [])
+                if isinstance(m, dict) and isinstance(m.get("url"), str)
+            }
+            clean_evidence = list(dict.fromkeys(u for u in evidence if u in valid_urls))
+            identity = source_url.strip().lower()
+            existing = database.execute(
+                "SELECT card_id FROM github_sources WHERE identity = ?", (identity,)
+            ).fetchone()
+            serialized = json.dumps(source, ensure_ascii=False)
+            if existing:
+                card_id = existing["card_id"]
+                database.execute(
+                    "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ? WHERE id = ?",
+                    (title.strip(), reason.strip(), status, int(published), str(updated_at), card_id),
+                )
+                database.execute(
+                    "UPDATE github_sources SET conversation = ?, evidence = ? WHERE card_id = ?",
+                    (serialized, json.dumps(clean_evidence), card_id),
+                )
+            else:
+                demo_max = max(_load_demo_conversations(), default=0)
+                cursor = database.execute(
+                    "INSERT INTO cards(id, title, reason, status, published, updated_at) "
+                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ? FROM cards",
+                    (demo_max, title.strip(), reason.strip(), status, int(published), str(updated_at)),
+                )
+                card_id = cursor.lastrowid
+                database.execute(
+                    "INSERT INTO github_sources(card_id, identity, conversation, evidence) VALUES (?, ?, ?, ?)",
+                    (card_id, identity, serialized, json.dumps(clean_evidence)),
+                )
+        else:
+            numero = source.get("numero")
+            snapshot = json.dumps(source, ensure_ascii=False)
+            if _valid_card_id(numero):
+                database.execute(
+                    "INSERT INTO cards(id, title, reason, status, published, source_snapshot, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET title = excluded.title, reason = excluded.reason, "
+                    "status = excluded.status, published = excluded.published, "
+                    "source_snapshot = excluded.source_snapshot, updated_at = excluded.updated_at",
+                    (numero, title.strip(), reason.strip(), status, int(published), snapshot, str(updated_at)),
+                )
+            else:
+                database.execute(
+                    "INSERT INTO cards(title, reason, status, published, source_snapshot, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (title.strip(), reason.strip(), status, int(published), snapshot, str(updated_at)),
+                )
+        imported += 1
+    return imported
 
 
 def application(environ, start_response):
@@ -177,6 +337,9 @@ def application(environ, start_response):
             [("WWW-Authenticate", 'Basic realm="Diario de decisiones"')],
         )
 
+    if method in {"POST", "PUT", "DELETE"} and not _passes_csrf_check(environ):
+        return reply({"error": "Solicitud bloqueada por protección de origen (CSRF)."}, "403 Forbidden")
+
     if method == "GET" and path in {"/", "/app.js"}:
         filename = "index.html" if path == "/" else "app.js"
         content_type = "text/html" if path == "/" else "text/javascript"
@@ -191,11 +354,21 @@ def application(environ, start_response):
         with closing(connect()) as database:
             cards = _fetch_cards(database)
         return reply(
-            {"cards": cards},
+            {"version": 1, "exported_at": _utc_now(), "cards": cards},
             extra_headers=[("Content-Disposition", 'attachment; filename="diario-decisiones.json"')],
         )
 
-    if path in {"/api/import", "/api/propose"} and method == "POST":
+    if path == "/api/import-backup" and method == "POST":
+        try:
+            data = read_json(environ, max_size=8_388_608)
+            with closing(connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                count = _import_backup_cards(database, data.get("cards"))
+            return reply({"imported": count})
+        except ValueError as error:
+            return reply({"error": str(error)}, "400 Bad Request")
+
+    if path in {"/api/import", "/api/refresh", "/api/propose"} and method == "POST":
         try:
             data = read_json(environ)
         except ValueError:
@@ -203,42 +376,34 @@ def application(environ, start_response):
         try:
             if path == "/api/import":
                 source = import_thread(data.get("url"))
-                identity = source["url"].lower()
                 with closing(connect()) as database, database:
                     database.execute("BEGIN IMMEDIATE")
-                    existing = database.execute(
-                        "SELECT card_id FROM github_sources WHERE identity = ?", (identity,)
-                    ).fetchone()
-                    serialized = json.dumps(source, ensure_ascii=False)
-                    if existing:
-                        card_id = existing["card_id"]
-                        database.execute(
-                            "UPDATE github_sources SET conversation = ? WHERE card_id = ?",
-                            (serialized, card_id),
-                        )
-                    else:
-                        demo_items = _load_demo_conversations()
-                        demo_max = max(demo_items, default=0)
-                        cursor = database.execute(
-                            "INSERT INTO cards(id, title, status) "
-                            "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, 'pendiente' FROM cards",
-                            (demo_max, source["title"][:200]),
-                        )
-                        card_id = cursor.lastrowid
-                        database.execute(
-                            "INSERT INTO github_sources(card_id, identity, conversation) VALUES (?, ?, ?)",
-                            (card_id, identity, serialized),
-                        )
+                    card_id = _upsert_github_thread(database, source)
                 return reply({"id": card_id})
 
             card_id = data.get("id")
+            if not _valid_card_id(card_id):
+                raise ValueError("El identificador de ficha no es válido.")
+
+            if path == "/api/refresh":
+                with closing(connect()) as database:
+                    row = database.execute(
+                        "SELECT conversation FROM github_sources WHERE card_id = ?", (card_id,)
+                    ).fetchone()
+                if not row:
+                    return reply({"error": "No se encontró un hilo de GitHub para esta ficha."}, "404 Not Found")
+                current_url = json.loads(row["conversation"]).get("url")
+                source = import_thread(current_url)
+                with closing(connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE")
+                    _upsert_github_thread(database, source)
+                return reply({"id": card_id, "refreshed": True})
+
             if ai_provider_mode() == "toreto" and data.get("allow_model_load") is not True:
                 return reply(
                     {"error": "Confirma que la torre está libre y autorizas cargar el modelo."},
                     "400 Bad Request",
                 )
-            if not _valid_card_id(card_id):
-                raise ValueError("El identificador de ficha no es válido.")
             with closing(connect()) as database:
                 row = database.execute(
                     "SELECT conversation FROM github_sources JOIN cards ON cards.id = card_id "
@@ -262,8 +427,9 @@ def application(environ, start_response):
 
         if method == "POST":
             conversations = _load_demo_conversations()
+            now = _utc_now()
             database.executemany(
-                "INSERT INTO cards (id, title, status, source_snapshot) VALUES (?, ?, ?, ?) "
+                "INSERT INTO cards (id, title, status, source_snapshot, updated_at) VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(id) DO UPDATE SET source_snapshot = COALESCE(cards.source_snapshot, excluded.source_snapshot)",
                 [
                     (
@@ -271,6 +437,7 @@ def application(environ, start_response):
                         item["titulo"],
                         item["estado_esperado"],
                         json.dumps(item, ensure_ascii=False),
+                        now,
                     )
                     for item in conversations.values()
                 ],
@@ -307,8 +474,8 @@ def application(environ, start_response):
                     (json.dumps(list(dict.fromkeys(evidence))), card_id),
                 )
             result = database.execute(
-                "UPDATE cards SET title = ?, reason = ?, status = ?, published = ? WHERE id = ?",
-                (title.strip(), reason.strip(), status, published, card_id),
+                "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ? WHERE id = ?",
+                (title.strip(), reason.strip(), status, published, _utc_now(), card_id),
             )
             if not result.rowcount:
                 return reply({"error": "Ficha desconocida."}, "404 Not Found")

@@ -317,6 +317,91 @@ class AppApiTests(unittest.TestCase):
             self.assertEqual(os.environ.get("DIARIO_TEST_B"), "con espacios")
             self.assertEqual(os.environ.get("DIARIO_TEST_EXISTING"), "del_entorno")
 
+    def test_csrf_blocks_cross_site_mutations(self):
+        code, _ = self.request(
+            "POST",
+            "/api/cards",
+            extra_environ={"HTTP_ORIGIN": "https://evil.example", "HTTP_HOST": "127.0.0.1:8000"},
+        )
+        self.assertEqual(code, 403)
+
+        code, _ = self.request(
+            "POST",
+            "/api/cards",
+            extra_environ={"HTTP_SEC_FETCH_SITE": "cross-site"},
+        )
+        self.assertEqual(code, 403)
+
+        code, _ = self.request(
+            "POST",
+            "/api/cards",
+            extra_environ={
+                "HTTP_ORIGIN": "http://127.0.0.1:8000",
+                "HTTP_HOST": "127.0.0.1:8000",
+                "HTTP_SEC_FETCH_SITE": "same-origin",
+            },
+        )
+        self.assertEqual(code, 200)
+
+    def test_import_backup_and_refresh_thread(self):
+        backup = {
+            "version": 1,
+            "cards": [
+                {
+                    "title": "Usar WPF single-file",
+                    "reason": "Un único .exe portable.",
+                    "status": "confirmada",
+                    "published": True,
+                    "evidence": ["https://github.com/org/repo/pull/5"],
+                    "source": {
+                        "tipo": "pull_request",
+                        "numero": 5,
+                        "repo": "org/repo",
+                        "title": "WPF portable",
+                        "url": "https://github.com/org/repo/pull/5",
+                        "mensajes": [
+                            {
+                                "author": "miguel",
+                                "text": "Publicar como single-file",
+                                "url": "https://github.com/org/repo/pull/5",
+                                "event": "",
+                                "date": "2026-11-26T10:00:00Z",
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+        code, res = self.request("POST", "/api/import-backup", backup)
+        self.assertEqual(code, 200)
+        self.assertEqual(res["imported"], 1)
+
+        code, cards = self.request("GET", "/api/cards")
+        self.assertEqual(len(cards), 1)
+        card_id = cards[0]["id"]
+        self.assertEqual(cards[0]["source"]["repo"], "org/repo")
+
+        updated_thread = {
+            **backup["cards"][0]["source"],
+            "mensajes": [
+                *backup["cards"][0]["source"]["mensajes"],
+                {
+                    "author": "ana",
+                    "text": "Confirmado",
+                    "url": "https://github.com/org/repo/pull/5#issuecomment-2",
+                    "event": "",
+                    "date": "2026-11-26T11:00:00Z",
+                },
+            ],
+        }
+        with patch.object(app, "import_thread", return_value=updated_thread):
+            code, refreshed = self.request("POST", "/api/refresh", {"id": card_id})
+        self.assertEqual(code, 200)
+        self.assertTrue(refreshed["refreshed"])
+
+        code, cards = self.request("GET", "/api/cards")
+        self.assertEqual(len(cards[0]["source"]["mensajes"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,10 @@
 __pycache__/
 *.sqlite3*
 /desktop/dist/
+/dist/
+bin/
+obj/
 .env
 data/
+diario.settings.json
+diario-decisiones.json
