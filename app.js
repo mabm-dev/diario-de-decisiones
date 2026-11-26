@@ -104,7 +104,7 @@ function draftCard(card) {
   if (card.source.url) {
     generate.type = "button";
     generate.addEventListener("click", async () => {
-      if (!window.confirm("Comprueba en el panel que la torre está libre y tiene RAM y VRAM disponibles. ¿Autorizas cargar el modelo para esta ficha?")) return;
+      if (!window.confirm("Comprueba en el panel que la torre está libre y tiene RAM y VRAM disponibles. ¿Autorizas usar la GPU para esta ficha, incluso si hay que cargar el modelo?")) return;
       generate.disabled = saveButton.disabled = publishButton.disabled = true;
       feedback.textContent = "Generando una propuesta…";
       try {

@@ -1,0 +1,22 @@
+param(
+    [Parameter(Mandatory = $true)][string]$WebView2SdkPath,
+    [string]$OutputPath = (Join-Path $PSScriptRoot 'dist')
+)
+
+$ErrorActionPreference = 'Stop'
+$core = Join-Path $WebView2SdkPath 'Microsoft.Web.WebView2.Core.dll'
+$forms = Join-Path $WebView2SdkPath 'Microsoft.Web.WebView2.WinForms.dll'
+$loader = Join-Path $WebView2SdkPath 'runtimes/win-x64/native/WebView2Loader.dll'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$source = Join-Path $PSScriptRoot 'DiarioDesktop.cs'
+foreach ($file in @($core, $forms, $loader, $compiler, $source)) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+        throw "No se encuentra $file"
+    }
+}
+
+New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
+$exe = Join-Path $OutputPath 'Diario de decisiones.exe'
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Security.dll "/reference:$core" "/reference:$forms" "/out:$exe" $source
+if ($LASTEXITCODE -ne 0) { throw "La compilación falló con código $LASTEXITCODE." }
+Copy-Item -LiteralPath $core, $forms, $loader -Destination $OutputPath

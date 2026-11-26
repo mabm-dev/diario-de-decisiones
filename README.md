@@ -34,6 +34,12 @@ Carga las conversaciones de demo. Puedes consultar sus mensajes, editar y public
 
 Pega la URL de un issue o PR público y pulsa **Importar de GitHub**. Se crea un borrador con el hilo y sus enlaces. En un PR se incluyen los comentarios de conversación, las revisiones y el evento de fusión cuando exista. Quedan fuera los comentarios sobre líneas del diff. Si vuelves a importar el mismo enlace, se actualiza la conversación y se conserva la ficha.
 
+### Aplicación de escritorio para Windows
+
+La [publicación de Windows](https://github.com/mabm-dev/diario-de-decisiones/releases) contiene el ejecutable x64 y sus DLL de WebView2. Extrae el ZIP completo y abre **Diario de decisiones.exe**. El lanzador usa la instalación de Python 3.12, el proyecto y la credencial DPAPI que ya estén configurados en el equipo. El paquete está preparado para la configuración local existente.
+
+El código de la ventana está en [desktop](desktop/). Para recompilar con los componentes WebView2 WinForms ya instalados, ejecuta `desktop/compilar.ps1` con `-WebView2SdkPath` apuntando a la carpeta que contiene las dos DLL de WebView2 y `runtimes/win-x64/native/WebView2Loader.dll`. La compilación publicada usa el SDK 1.0.1661.34.
+
 ### Usar el gestor de GPU de Toreto
 
 El diario requiere una instancia de Toreto con la ruta autenticada `POST /cerebro/diario/ficha`.
@@ -44,9 +50,9 @@ $env:DIARIO_TORETO_URL = '<URL base del panel de Toreto>'
 python app.py
 ```
 
-Proporciona el token mediante `DIARIO_TORETO_TOKEN`. Al pulsar **Proponer ficha con IA**, comprueba en el panel que la torre está libre y confirma que autorizas la carga de Gemma.
+Proporciona el token mediante `DIARIO_TORETO_TOKEN`. Al pulsar **Proponer ficha con IA**, comprueba en el panel que la torre está libre y confirma el uso de la GPU con Qwen 27B.
 
-Toreto mantiene el turno de GPU durante toda la petición, comprueba que llama-swap no tenga modelos activos y solicita `google/gemma-4-12b-qat`. Si el turno está ocupado, rechaza la ficha. El diario no se conecta directamente a llama-swap. Los trabajos lanzados por fuera de Toreto requieren que compruebes aparte qué está en marcha. La importación desde GitHub requiere Internet.
+Con la actualización de Qwen desplegada en Toreto, el gestor mantiene el turno de GPU durante toda la petición. Carga `qwen3.8-27b` si llama-swap está libre o lo reutiliza si es el único modelo activo y está listo. Si el turno está ocupado, otro modelo está activo o Qwen sigue arrancando, rechaza la ficha. El diario no se conecta directamente a llama-swap. Los trabajos lanzados por fuera de Toreto requieren que compruebes aparte qué está en marcha. La importación desde GitHub requiere Internet.
 
 Dos casos para la prueba manual:
 
