@@ -66,6 +66,7 @@ static class Diario
             if (check)
                 return IsHealthy(localUri) ? 0 : 1;
 
+            Process ownedProcess = null;
             using (var mutex = new Mutex(false, @"Local\DiarioDeDecisiones_" + port))
             {
                 try
@@ -81,12 +82,15 @@ static class Diario
                         if (IsPortInUse(port))
                             throw new InvalidOperationException(
                                 "El puerto " + port + " está ocupado o el diario está atendiendo otra solicitud.");
-                        StartLocalJournal(exeDir, env, port, dbPath);
+                        ownedProcess = StartLocalJournal(exeDir, env, port, dbPath);
                         var timer = Stopwatch.StartNew();
                         while (!IsHealthy(localUri))
                         {
                             if (timer.ElapsedMilliseconds >= 12000)
+                            {
+                                StopProcess(ownedProcess);
                                 throw new InvalidOperationException("El diario no respondió tras iniciarlo.");
+                            }
                             Thread.Sleep(300);
                         }
                     }
@@ -94,7 +98,7 @@ static class Diario
                 finally { mutex.ReleaseMutex(); }
             }
 
-            RunWindow(localUri, ResolveWebViewFolder(exeDir, env));
+            RunWindow(localUri, ResolveWebViewFolder(exeDir, env), ownedProcess);
             return 0;
         }
         catch (Exception error)
@@ -105,14 +109,37 @@ static class Diario
         }
     }
 
-    static void RunWindow(Uri targetUri, string userDataFolder)
+    static void RunWindow(Uri targetUri, string userDataFolder, Process ownedProcess = null)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new JournalWindow(targetUri, userDataFolder));
+        try
+        {
+            Application.Run(new JournalWindow(targetUri, userDataFolder));
+        }
+        finally
+        {
+            StopProcess(ownedProcess);
+        }
     }
 
-    static void StartLocalJournal(string exeDir, Dictionary<string, string> env, int port, string dbPath)
+    static void StopProcess(Process process)
+    {
+        if (process == null)
+            return;
+        try
+        {
+            if (!process.HasExited)
+                process.Kill();
+        }
+        catch (Exception) { }
+        finally
+        {
+            process.Dispose();
+        }
+    }
+
+    static Process StartLocalJournal(string exeDir, Dictionary<string, string> env, int port, string dbPath)
     {
         string projectDir = FindProjectDirectory(exeDir, env);
         if (projectDir == null)
@@ -153,11 +180,10 @@ static class Diario
                 start.EnvironmentVariables["DIARIO_TORETO_TOKEN"] = dpapiToken;
         }
 
-        using (var process = Process.Start(start))
-        {
-            if (process == null)
-                throw new InvalidOperationException("No se pudo iniciar el diario.");
-        }
+        Process process = Process.Start(start);
+        if (process == null)
+            throw new InvalidOperationException("No se pudo iniciar el diario.");
+        return process;
     }
 
     static string FindProjectDirectory(string exeDir, Dictionary<string, string> env)
