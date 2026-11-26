@@ -55,6 +55,13 @@ public sealed class ServerSyncClient
         await SendAsync(HttpMethod.Post, "/api/refresh", new { id = cardId }, settings, ct);
     }
 
+    public async Task<int> CreateManualCardAsync(string title, string repo, AppSettings settings, CancellationToken ct = default)
+    {
+        var raw = await SendAsync(HttpMethod.Post, "/api/cards/new", new { title, repo, status = "pendiente" }, settings, ct);
+        using var doc = JsonDocument.Parse(raw);
+        return doc.RootElement.GetProperty("id").GetInt32();
+    }
+
     public async Task SaveCardAsync(DecisionCard card, AppSettings settings, CancellationToken ct = default)
     {
         var payload = new
@@ -64,6 +71,7 @@ public sealed class ServerSyncClient
             reason = card.Reason,
             status = card.Status,
             published = card.Published,
+            tags = card.Tags,
             evidence = card.Evidence,
         };
         await SendAsync(HttpMethod.Put, "/api/cards", payload, settings, ct);

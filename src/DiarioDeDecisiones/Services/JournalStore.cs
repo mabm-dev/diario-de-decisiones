@@ -176,6 +176,50 @@ public static class JournalStore
         return card;
     }
 
+    public static DecisionCard CreateManualCard(List<DecisionCard> cards, string title = "Nueva decisión", string repo = "manual")
+    {
+        var now = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
+        var nextId = Math.Max(3, cards.Select(c => c.Id).DefaultIfEmpty(0).Max()) + 1;
+        var safeTitle = string.IsNullOrWhiteSpace(title) ? "Nueva decisión" : title.Trim();
+        if (safeTitle.Length > 200)
+            safeTitle = safeTitle[..200];
+        var safeRepo = string.IsNullOrWhiteSpace(repo) ? "manual" : repo.Trim();
+
+        var card = new DecisionCard
+        {
+            Id = nextId,
+            Title = safeTitle,
+            Reason = "",
+            Status = "pendiente",
+            Published = false,
+            UpdatedAt = now,
+            Tags = new List<string>(),
+            Evidence = new List<string>(),
+            Source = new ThreadSource
+            {
+                Tipo = "manual",
+                Numero = nextId,
+                Repo = safeRepo,
+                Title = safeTitle,
+                Mensajes = new List<ThreadMessage>(),
+            },
+        };
+        cards.Add(card);
+        return card;
+    }
+
+    private static string NormalizeStatus(string? status) =>
+        status is "confirmada" or "pendiente" or "obsoleta" ? status : "pendiente";
+
+    private static bool IsNewerOrEqual(string? incoming, string? existing)
+    {
+        if (string.IsNullOrWhiteSpace(existing))
+            return true;
+        if (string.IsNullOrWhiteSpace(incoming))
+            return false;
+        return string.CompareOrdinal(incoming, existing) >= 0;
+    }
+
     public static int MergeCards(List<DecisionCard> target, IEnumerable<DecisionCard> incoming)
     {
         var count = 0;
@@ -183,36 +227,68 @@ public static class JournalStore
         {
             if (string.IsNullOrWhiteSpace(item.Title))
                 continue;
+            var incomingUpdated = string.IsNullOrWhiteSpace(item.UpdatedAt)
+                ? DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+                : item.UpdatedAt;
+
             if (item.Source.IsGitHub)
             {
-                var card = UpsertGitHubThread(target, item.Source);
-                card.Title = item.Title.Trim();
-                card.Reason = item.Reason.Trim();
-                card.Status = item.Status is "confirmada" or "pendiente" ? item.Status : "pendiente";
-                card.Published = item.Published;
-                var validUrls = item.Source.Mensajes.Select(m => m.Url).Where(u => !string.IsNullOrEmpty(u)).ToHashSet();
-                card.Evidence = item.Evidence.Where(validUrls.Contains).Distinct().ToList();
-                card.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
-                card.UpdatedAt = string.IsNullOrWhiteSpace(item.UpdatedAt)
-                    ? DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
-                    : item.UpdatedAt;
+                var existing = target.FirstOrDefault(c =>
+                    c.Source.IsGitHub &&
+                    string.Equals(c.Source.Url.Trim(), item.Source.Url.Trim(), StringComparison.OrdinalIgnoreCase));
+
+                if (existing != null)
+                {
+                    if (item.Source.Mensajes.Count >= existing.Source.Mensajes.Count)
+                        existing.Source = item.Source;
+                    if (IsNewerOrEqual(incomingUpdated, existing.UpdatedAt))
+                    {
+                        existing.Title = item.Title.Trim();
+                        existing.Reason = item.Reason.Trim();
+                        existing.Status = NormalizeStatus(item.Status);
+                        existing.Published = item.Published;
+                        var validUrls = existing.Source.Mensajes.Select(m => m.Url).Where(u => !string.IsNullOrEmpty(u)).ToHashSet();
+                        existing.Evidence = item.Evidence.Where(validUrls.Contains).Distinct().ToList();
+                        existing.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
+                        existing.UpdatedAt = incomingUpdated;
+                    }
+                }
+                else
+                {
+                    var card = UpsertGitHubThread(target, item.Source);
+                    card.Title = item.Title.Trim();
+                    card.Reason = item.Reason.Trim();
+                    card.Status = NormalizeStatus(item.Status);
+                    card.Published = item.Published;
+                    var validUrls = item.Source.Mensajes.Select(m => m.Url).Where(u => !string.IsNullOrEmpty(u)).ToHashSet();
+                    card.Evidence = item.Evidence.Where(validUrls.Contains).Distinct().ToList();
+                    card.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
+                    card.UpdatedAt = incomingUpdated;
+                }
             }
             else
             {
                 var existing = target.FirstOrDefault(c => !c.Source.IsGitHub && c.Id == item.Id);
                 if (existing != null)
                 {
-                    existing.Title = item.Title.Trim();
-                    existing.Reason = item.Reason.Trim();
-                    existing.Status = item.Status is "confirmada" or "pendiente" ? item.Status : "pendiente";
-                    existing.Published = item.Published;
-                    existing.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
-                    existing.Source = item.Source;
+                    if (IsNewerOrEqual(incomingUpdated, existing.UpdatedAt))
+                    {
+                        existing.Title = item.Title.Trim();
+                        existing.Reason = item.Reason.Trim();
+                        existing.Status = NormalizeStatus(item.Status);
+                        existing.Published = item.Published;
+                        existing.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
+                        existing.Source = item.Source;
+                        existing.UpdatedAt = incomingUpdated;
+                    }
                 }
                 else
                 {
                     if (item.Id <= 0 || target.Any(c => c.Id == item.Id))
                         item.Id = Math.Max(3, target.Select(c => c.Id).DefaultIfEmpty(0).Max()) + 1;
+                    item.Status = NormalizeStatus(item.Status);
+                    item.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
+                    item.UpdatedAt = incomingUpdated;
                     target.Add(item);
                 }
             }
@@ -291,7 +367,7 @@ public static class JournalStore
         {
             card.Title = card.Title?.Trim() ?? "";
             card.Reason = card.Reason?.Trim() ?? "";
-            card.Status = card.Status == "confirmada" ? "confirmada" : "pendiente";
+            card.Status = NormalizeStatus(card.Status);
             card.Evidence ??= new List<string>();
             card.Tags = ParseTags(string.Join(",", card.Tags ?? new List<string>()));
             card.Source ??= new ThreadSource();

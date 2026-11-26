@@ -3,6 +3,7 @@ const search = document.querySelector("#search");
 const repoFilter = document.querySelector("#repo-filter");
 const statusFilter = document.querySelector("#status-filter");
 const load = document.querySelector("#load");
+const newCardBtn = document.querySelector("#new-card");
 const importForm = document.querySelector("#import");
 const importBackupBtn = document.querySelector("#import-backup-btn");
 const importBackupFile = document.querySelector("#import-backup-file");
@@ -162,6 +163,7 @@ function draftCard(card) {
     title: card.title,
     reason: card.reason,
     status: card.status,
+    tags: (card.tags || []).join(", "),
     evidence: [...card.evidence],
   };
 
@@ -178,8 +180,13 @@ function draftCard(card) {
   reason.maxLength = 4000;
 
   const status = element("select", "");
-  for (const value of ["confirmada", "pendiente"]) status.append(new Option(value, value));
+  for (const value of ["confirmada", "pendiente", "obsoleta"]) status.append(new Option(value, value));
   status.value = initial.status;
+
+  const tagsInput = element("input", "");
+  tagsInput.value = initial.tags;
+  tagsInput.maxLength = 200;
+  tagsInput.placeholder = "arquitectura, bd, ci";
 
   let evidence = [...initial.evidence];
   const citations = element("div", "");
@@ -189,6 +196,7 @@ function draftCard(card) {
       title: title.value,
       reason: reason.value,
       status: status.value,
+      tags: tagsInput.value,
       evidence: [...evidence],
     });
   }
@@ -214,6 +222,7 @@ function draftCard(card) {
   title.addEventListener("input", recordEdits);
   reason.addEventListener("input", recordEdits);
   status.addEventListener("change", recordEdits);
+  tagsInput.addEventListener("input", recordEdits);
 
   const saveButton = element("button", "Guardar borrador", "secondary");
   const publishButton = element("button", "Publicar");
@@ -284,17 +293,25 @@ function draftCard(card) {
   });
   actions.append(deleteButton);
 
-  form.append(field("Decisión", title), field("Motivo", reason), field("Estado", status), actions);
+  form.append(
+    field("Decisión", title),
+    field("Motivo", reason),
+    field("Estado", status),
+    field("Etiquetas (separadas por comas)", tagsInput),
+    actions
+  );
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const published = event.submitter === publishButton;
+    const tags = tagsInput.value.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean);
     const data = {
       id: card.id,
       title: title.value,
       reason: reason.value,
       status: status.value,
       published,
+      tags,
       evidence,
     };
     controls.forEach((btn) => { btn.disabled = true; });
@@ -325,6 +342,7 @@ function downloadAdr(card) {
     "",
     `- **Estado**: ${card.status}`,
     ...(card.source.repo ? [`- **Repositorio**: ${card.source.repo}`] : []),
+    ...((card.tags || []).length ? [`- **Etiquetas**: ${card.tags.join(", ")}`] : []),
     ...(card.source.url ? [`- **Hilo original**: ${card.source.url}`] : []),
     ...(card.updated_at ? [`- **Actualizada**: ${card.updated_at}`] : []),
     "",
@@ -359,6 +377,7 @@ function publishedCard(card) {
           reason: card.reason,
           status: card.status,
           published: false,
+          tags: card.tags || [],
           evidence: card.evidence,
         },
         "Ficha devuelta a revisión."
@@ -371,6 +390,11 @@ function publishedCard(card) {
   exportAdr.type = "button";
   exportAdr.addEventListener("click", () => downloadAdr(card));
   article.append(element("h3", card.title), statusBadge(card.status));
+  if ((card.tags || []).length) {
+    const tagWrap = element("div", "");
+    for (const tag of card.tags) tagWrap.append(element("span", `#${tag}`, "tag-pill"));
+    article.append(tagWrap);
+  }
   if (card.reason) article.append(element("p", card.reason));
   const citations = element("div", "");
   showEvidence(citations, card.evidence);
@@ -396,7 +420,7 @@ function renderPublished() {
   const matches = publishedCards.filter((card) => {
     if (requiredStatus && card.status !== requiredStatus) return false;
     if (requiredRepo && (card.source.repo || "demo") !== requiredRepo) return false;
-    const text = normalize(`${card.title} ${card.reason} ${card.status} ${card.source.repo || ""}`);
+    const text = normalize(`${card.title} ${card.reason} ${card.status} ${card.source.repo || ""} ${(card.tags || []).join(" ")}`);
     return terms.every((term) => text.includes(term));
   });
   publishedCount.textContent = matches.length === publishedCards.length
@@ -433,6 +457,21 @@ load.addEventListener("click", async () => {
     feedback.textContent = error.message;
   } finally {
     load.disabled = false;
+  }
+});
+
+newCardBtn.addEventListener("click", async () => {
+  const title = window.prompt("Título breve de la nueva decisión:");
+  if (!title || !title.trim()) return;
+  newCardBtn.disabled = true;
+  try {
+    await request("POST", { title: title.trim(), status: "pendiente" }, "/api/cards/new");
+    await refresh();
+    feedback.textContent = "Nueva ficha manual creada en «Por revisar».";
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    newCardBtn.disabled = false;
   }
 });
 

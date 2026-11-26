@@ -18,6 +18,7 @@ from integrations import IntegrationError, ai_provider_mode, import_thread, prop
 ROOT = Path(__file__).resolve().parent
 DEMO = ROOT / "demo" / "conversaciones.json"
 DATABASE = Path(os.environ.get("DIARIO_DB", str(ROOT / "diario.sqlite3")))
+VALID_STATUSES = ("confirmada", "pendiente", "obsoleta")
 
 _SCHEMA_LOCK = threading.Lock()
 _INITIALIZED_DBS = set()
@@ -29,6 +30,31 @@ class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
 
 def _utc_now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def normalize_tags(raw):
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        parts = [p for chunk in raw.replace(";", ",").replace("\n", ",").split(",") for p in [chunk]]
+    elif isinstance(raw, list):
+        if any(not isinstance(item, str) for item in raw):
+            raise ValueError("Las etiquetas deben ser cadenas de texto.")
+        parts = raw
+    else:
+        raise ValueError("El formato de las etiquetas no es válido.")
+    cleaned = []
+    seen = set()
+    for part in parts:
+        tag = part.strip().lstrip("#").lower()
+        if not tag or len(tag) > 40:
+            continue
+        if tag not in seen:
+            seen.add(tag)
+            cleaned.append(tag)
+            if len(cleaned) >= 10:
+                break
+    return cleaned
 
 
 def load_dotenv(path=None):
@@ -48,37 +74,78 @@ def load_dotenv(path=None):
             os.environ.setdefault(key, value)
 
 
+def _migrate_cards_table_if_needed(database):
+    row = database.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cards'"
+    ).fetchone()
+    if not row:
+        return
+    table_sql = row[0] or ""
+    columns = {col[1] for col in database.execute("PRAGMA table_info(cards)")}
+    if "'obsoleta'" in table_sql:
+        if "source_snapshot" not in columns:
+            database.execute("ALTER TABLE cards ADD COLUMN source_snapshot TEXT")
+        if "updated_at" not in columns:
+            database.execute("ALTER TABLE cards ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+        if "tags" not in columns:
+            database.execute("ALTER TABLE cards ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
+        return
+
+    # Rebuild cards table to expand the status CHECK constraint cleanly while preserving foreign keys.
+    source_expr = "source_snapshot" if "source_snapshot" in columns else "NULL"
+    updated_expr = "updated_at" if "updated_at" in columns else "''"
+    tags_expr = "tags" if "tags" in columns else "'[]'"
+    database.execute("PRAGMA foreign_keys = OFF")
+    database.execute("""
+        CREATE TABLE cards_v4 (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL CHECK(status IN ('confirmada', 'pendiente', 'obsoleta')),
+            published INTEGER NOT NULL DEFAULT 0,
+            source_snapshot TEXT,
+            updated_at TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '[]'
+        )
+    """)
+    database.execute(
+        f"INSERT INTO cards_v4 (id, title, reason, status, published, source_snapshot, updated_at, tags) "
+        f"SELECT id, title, reason, status, published, {source_expr}, {updated_expr}, {tags_expr} FROM cards"
+    )
+    database.execute("DROP TABLE cards")
+    database.execute("ALTER TABLE cards_v4 RENAME TO cards")
+    database.execute("PRAGMA foreign_keys = ON")
+
+
 def init_db(db_path=None):
     target = Path(db_path or DATABASE).resolve()
     with _SCHEMA_LOCK:
         target.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(target)) as database, database:
-            database.execute("PRAGMA foreign_keys = ON")
+        with closing(sqlite3.connect(target)) as database:
             database.execute("PRAGMA busy_timeout = 5000")
-            database.execute("""
-                CREATE TABLE IF NOT EXISTS cards (
-                    id INTEGER PRIMARY KEY,
-                    title TEXT NOT NULL,
-                    reason TEXT NOT NULL DEFAULT '',
-                    status TEXT NOT NULL CHECK(status IN ('confirmada', 'pendiente')),
-                    published INTEGER NOT NULL DEFAULT 0,
-                    source_snapshot TEXT,
-                    updated_at TEXT NOT NULL DEFAULT ''
-                )
-            """)
-            columns = {row[1] for row in database.execute("PRAGMA table_info(cards)")}
-            if "source_snapshot" not in columns:
-                database.execute("ALTER TABLE cards ADD COLUMN source_snapshot TEXT")
-            if "updated_at" not in columns:
-                database.execute("ALTER TABLE cards ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
-            database.execute("""
-                CREATE TABLE IF NOT EXISTS github_sources (
-                    card_id INTEGER PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
-                    identity TEXT NOT NULL UNIQUE,
-                    conversation TEXT NOT NULL,
-                    evidence TEXT NOT NULL DEFAULT '[]'
-                )
-            """)
+            with database:
+                database.execute("""
+                    CREATE TABLE IF NOT EXISTS cards (
+                        id INTEGER PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        reason TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL CHECK(status IN ('confirmada', 'pendiente', 'obsoleta')),
+                        published INTEGER NOT NULL DEFAULT 0,
+                        source_snapshot TEXT,
+                        updated_at TEXT NOT NULL DEFAULT '',
+                        tags TEXT NOT NULL DEFAULT '[]'
+                    )
+                """)
+                _migrate_cards_table_if_needed(database)
+                database.execute("PRAGMA foreign_keys = ON")
+                database.execute("""
+                    CREATE TABLE IF NOT EXISTS github_sources (
+                        card_id INTEGER PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
+                        identity TEXT NOT NULL UNIQUE,
+                        conversation TEXT NOT NULL,
+                        evidence TEXT NOT NULL DEFAULT '[]'
+                    )
+                """)
         _INITIALIZED_DBS.add(target)
 
 
@@ -182,6 +249,10 @@ def _fetch_cards(database):
         card = dict(row)
         conversation = card.pop("conversation")
         source_snapshot = card.pop("source_snapshot")
+        try:
+            card["tags"] = normalize_tags(json.loads(card.get("tags") or "[]"))
+        except (ValueError, TypeError):
+            card["tags"] = []
         if conversation:
             card["source"] = json.loads(conversation)
         elif source_snapshot:
@@ -225,8 +296,8 @@ def _upsert_github_thread(database, source):
     demo_items = _load_demo_conversations()
     demo_max = max(demo_items, default=0)
     cursor = database.execute(
-        "INSERT INTO cards(id, title, status, updated_at) "
-        "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, 'pendiente', ? FROM cards",
+        "INSERT INTO cards(id, title, status, updated_at, tags) "
+        "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, 'pendiente', ?, '[]' FROM cards",
         (demo_max, source["title"][:200], now),
     )
     card_id = cursor.lastrowid
@@ -235,6 +306,54 @@ def _upsert_github_thread(database, source):
         (card_id, identity, serialized),
     )
     return card_id
+
+
+def _create_manual_card(database, data):
+    title = data.get("title")
+    reason = data.get("reason", "")
+    status = data.get("status", "pendiente")
+    published = data.get("published", False)
+    repo = data.get("repo", "manual")
+    tags = normalize_tags(data.get("tags", []))
+    if (
+        not isinstance(title, str) or not 0 < len(title.strip()) <= 200
+        or not isinstance(reason, str) or len(reason) > 4000
+        or status not in VALID_STATUSES
+        or type(published) is not bool
+        or not isinstance(repo, str) or len(repo.strip()) > 100
+    ):
+        raise ValueError("Los datos de la nueva ficha no son válidos.")
+    repo_label = repo.strip() or "manual"
+    demo_max = max(_load_demo_conversations(), default=0)
+    now = _utc_now()
+    cursor = database.execute(
+        "INSERT INTO cards(id, title, reason, status, published, updated_at, tags) "
+        "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ? FROM cards",
+        (demo_max, title.strip(), reason.strip(), status, int(published), now, json.dumps(tags, ensure_ascii=False)),
+    )
+    card_id = cursor.lastrowid
+    snapshot = {
+        "tipo": "manual",
+        "numero": card_id,
+        "repo": repo_label,
+        "title": title.strip(),
+        "mensajes": [],
+    }
+    database.execute(
+        "UPDATE cards SET source_snapshot = ? WHERE id = ?",
+        (json.dumps(snapshot, ensure_ascii=False), card_id),
+    )
+    return card_id
+
+
+def _is_newer_timestamp(incoming, existing):
+    incoming_s = str(incoming or "")
+    existing_s = str(existing or "")
+    if not existing_s:
+        return True
+    if not incoming_s:
+        return False
+    return incoming_s >= existing_s
 
 
 def _import_backup_cards(database, raw_cards):
@@ -250,17 +369,19 @@ def _import_backup_cards(database, raw_cards):
         published = bool(item.get("published", False))
         source = item.get("source")
         evidence = item.get("evidence", [])
-        updated_at = item.get("updated_at") or _utc_now()
+        tags = normalize_tags(item.get("tags", []))
+        updated_at = str(item.get("updated_at") or _utc_now())
         if (
             not isinstance(title, str) or not 0 < len(title.strip()) <= 200
             or not isinstance(reason, str) or len(reason) > 4000
-            or status not in ("confirmada", "pendiente")
+            or status not in VALID_STATUSES
             or not isinstance(source, dict)
             or not isinstance(evidence, list)
             or any(not isinstance(u, str) for u in evidence)
         ):
             raise ValueError("Una de las fichas de la copia no cumple las validaciones.")
         source_url = source.get("url")
+        tags_json = json.dumps(tags, ensure_ascii=False)
         if isinstance(source_url, str) and source_url.strip():
             valid_urls = {
                 m["url"] for m in source.get("mensajes", [])
@@ -269,25 +390,35 @@ def _import_backup_cards(database, raw_cards):
             clean_evidence = list(dict.fromkeys(u for u in evidence if u in valid_urls))
             identity = source_url.strip().lower()
             existing = database.execute(
-                "SELECT card_id FROM github_sources WHERE identity = ?", (identity,)
+                "SELECT github_sources.card_id, github_sources.conversation, cards.updated_at "
+                "FROM github_sources JOIN cards ON cards.id = github_sources.card_id "
+                "WHERE identity = ?",
+                (identity,),
             ).fetchone()
             serialized = json.dumps(source, ensure_ascii=False)
             if existing:
                 card_id = existing["card_id"]
-                database.execute(
-                    "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ? WHERE id = ?",
-                    (title.strip(), reason.strip(), status, int(published), str(updated_at), card_id),
-                )
-                database.execute(
-                    "UPDATE github_sources SET conversation = ?, evidence = ? WHERE card_id = ?",
-                    (serialized, json.dumps(clean_evidence), card_id),
-                )
+                existing_source = json.loads(existing["conversation"])
+                if len(source.get("mensajes", [])) >= len(existing_source.get("mensajes", [])):
+                    database.execute(
+                        "UPDATE github_sources SET conversation = ? WHERE card_id = ?",
+                        (serialized, card_id),
+                    )
+                if _is_newer_timestamp(updated_at, existing["updated_at"]):
+                    database.execute(
+                        "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ?, tags = ? WHERE id = ?",
+                        (title.strip(), reason.strip(), status, int(published), updated_at, tags_json, card_id),
+                    )
+                    database.execute(
+                        "UPDATE github_sources SET evidence = ? WHERE card_id = ?",
+                        (json.dumps(clean_evidence), card_id),
+                    )
             else:
                 demo_max = max(_load_demo_conversations(), default=0)
                 cursor = database.execute(
-                    "INSERT INTO cards(id, title, reason, status, published, updated_at) "
-                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ? FROM cards",
-                    (demo_max, title.strip(), reason.strip(), status, int(published), str(updated_at)),
+                    "INSERT INTO cards(id, title, reason, status, published, updated_at, tags) "
+                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ? FROM cards",
+                    (demo_max, title.strip(), reason.strip(), status, int(published), updated_at, tags_json),
                 )
                 card_id = cursor.lastrowid
                 database.execute(
@@ -297,20 +428,32 @@ def _import_backup_cards(database, raw_cards):
         else:
             numero = source.get("numero")
             snapshot = json.dumps(source, ensure_ascii=False)
+            existing = None
             if _valid_card_id(numero):
+                existing = database.execute(
+                    "SELECT id, updated_at FROM cards WHERE id = ? "
+                    "AND id NOT IN (SELECT card_id FROM github_sources)",
+                    (numero,),
+                ).fetchone()
+            if existing:
+                if _is_newer_timestamp(updated_at, existing["updated_at"]):
+                    database.execute(
+                        "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, "
+                        "source_snapshot = ?, updated_at = ?, tags = ? WHERE id = ?",
+                        (title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json, existing["id"]),
+                    )
+            elif _valid_card_id(numero) and not database.execute("SELECT 1 FROM cards WHERE id = ?", (numero,)).fetchone():
                 database.execute(
-                    "INSERT INTO cards(id, title, reason, status, published, source_snapshot, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(id) DO UPDATE SET title = excluded.title, reason = excluded.reason, "
-                    "status = excluded.status, published = excluded.published, "
-                    "source_snapshot = excluded.source_snapshot, updated_at = excluded.updated_at",
-                    (numero, title.strip(), reason.strip(), status, int(published), snapshot, str(updated_at)),
+                    "INSERT INTO cards(id, title, reason, status, published, source_snapshot, updated_at, tags) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (numero, title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json),
                 )
             else:
+                demo_max = max(_load_demo_conversations(), default=0)
                 database.execute(
-                    "INSERT INTO cards(title, reason, status, published, source_snapshot, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (title.strip(), reason.strip(), status, int(published), snapshot, str(updated_at)),
+                    "INSERT INTO cards(id, title, reason, status, published, source_snapshot, updated_at, tags) "
+                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ?, ? FROM cards",
+                    (demo_max, title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json),
                 )
         imported += 1
     return imported
@@ -357,6 +500,16 @@ def application(environ, start_response):
             {"version": 1, "exported_at": _utc_now(), "cards": cards},
             extra_headers=[("Content-Disposition", 'attachment; filename="diario-decisiones.json"')],
         )
+
+    if path == "/api/cards/new" and method == "POST":
+        try:
+            data = read_json(environ)
+            with closing(connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                card_id = _create_manual_card(database, data)
+            return reply({"id": card_id})
+        except ValueError as error:
+            return reply({"error": str(error)}, "400 Bad Request")
 
     if path == "/api/import-backup" and method == "POST":
         try:
@@ -429,7 +582,7 @@ def application(environ, start_response):
             conversations = _load_demo_conversations()
             now = _utc_now()
             database.executemany(
-                "INSERT INTO cards (id, title, status, source_snapshot, updated_at) VALUES (?, ?, ?, ?, ?) "
+                "INSERT INTO cards (id, title, status, source_snapshot, updated_at, tags) VALUES (?, ?, ?, ?, ?, '[]') "
                 "ON CONFLICT(id) DO UPDATE SET source_snapshot = COALESCE(cards.source_snapshot, excluded.source_snapshot)",
                 [
                     (
@@ -450,10 +603,11 @@ def application(environ, start_response):
                 card_id, title, reason, status, published = (
                     data[key] for key in ("id", "title", "reason", "status", "published")
                 )
+                tags = normalize_tags(data.get("tags")) if "tags" in data else None
                 if (
                     not _valid_card_id(card_id) or not isinstance(title, str)
                     or not 0 < len(title.strip()) <= 200 or not isinstance(reason, str)
-                    or len(reason) > 4000 or status not in ("confirmada", "pendiente")
+                    or len(reason) > 4000 or status not in VALID_STATUSES
                     or type(published) is not bool
                 ):
                     raise ValueError
@@ -473,10 +627,16 @@ def application(environ, start_response):
                     "UPDATE github_sources SET evidence = ? WHERE card_id = ?",
                     (json.dumps(list(dict.fromkeys(evidence))), card_id),
                 )
-            result = database.execute(
-                "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ? WHERE id = ?",
-                (title.strip(), reason.strip(), status, published, _utc_now(), card_id),
-            )
+            if tags is not None:
+                result = database.execute(
+                    "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ?, tags = ? WHERE id = ?",
+                    (title.strip(), reason.strip(), status, published, _utc_now(), json.dumps(tags, ensure_ascii=False), card_id),
+                )
+            else:
+                result = database.execute(
+                    "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ? WHERE id = ?",
+                    (title.strip(), reason.strip(), status, published, _utc_now(), card_id),
+                )
             if not result.rowcount:
                 return reply({"error": "Ficha desconocida."}, "404 Not Found")
             return reply({"saved": True})

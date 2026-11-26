@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -401,6 +402,99 @@ class AppApiTests(unittest.TestCase):
 
         code, cards = self.request("GET", "/api/cards")
         self.assertEqual(len(cards[0]["source"]["mensajes"]), 2)
+
+    def test_manual_card_tags_obsoleta_and_legacy_db_migration(self):
+        # Crear una BD con el esquema antiguo (solo confirmada/pendiente y sin columna tags)
+        conn = sqlite3.connect(self.db_path)
+        with conn:
+            conn.execute("""
+                CREATE TABLE cards (
+                    id INTEGER PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL CHECK(status IN ('confirmada', 'pendiente')),
+                    published INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE github_sources (
+                    card_id INTEGER PRIMARY KEY REFERENCES cards(id),
+                    identity TEXT NOT NULL UNIQUE,
+                    conversation TEXT NOT NULL,
+                    evidence TEXT NOT NULL DEFAULT '[]'
+                )
+            """)
+            conn.execute("INSERT INTO cards (id, title, status) VALUES (1, 'Antigua', 'confirmada')")
+        conn.close()
+
+        # Al llamar a la API se migra automáticamente y acepta 'obsoleta' + 'tags'
+        code, _ = self.request("PUT", "/api/cards", {
+            "id": 1,
+            "title": "Antigua sustituida",
+            "reason": "Reemplazada por nuevo diseño",
+            "status": "obsoleta",
+            "published": True,
+            "tags": ["Arquitectura", "#Legacy", "arquitectura"],
+        })
+        self.assertEqual(code, 200)
+
+        # Crear ficha manual con POST /api/cards/new
+        code, created = self.request("POST", "/api/cards/new", {
+            "title": "Decisión tomada en reunión",
+            "reason": "Acuerdo del equipo",
+            "status": "confirmada",
+            "tags": ["equipo", "ci"],
+            "repo": "mabm-dev/diario",
+        })
+        self.assertEqual(code, 200)
+        new_id = created["id"]
+
+        code, cards = self.request("GET", "/api/cards")
+        self.assertEqual(code, 200)
+        by_id = {c["id"]: c for c in cards}
+        self.assertEqual(by_id[1]["status"], "obsoleta")
+        self.assertEqual(by_id[1]["tags"], ["arquitectura", "legacy"])
+        self.assertEqual(by_id[new_id]["source"]["tipo"], "manual")
+        self.assertEqual(by_id[new_id]["source"]["repo"], "mabm-dev/diario")
+        self.assertEqual(by_id[new_id]["tags"], ["equipo", "ci"])
+
+    def test_import_backup_respects_newer_updated_at(self):
+        newer = {
+            "version": 1,
+            "cards": [{
+                "title": "Versión más nueva",
+                "reason": "Motivo nuevo",
+                "status": "confirmada",
+                "published": True,
+                "tags": ["v2"],
+                "updated_at": "2026-11-27T12:00:00Z",
+                "evidence": ["https://github.com/org/repo/issues/8"],
+                "source": {
+                    "tipo": "issue",
+                    "numero": 8,
+                    "repo": "org/repo",
+                    "title": "Tema 8",
+                    "url": "https://github.com/org/repo/issues/8",
+                    "mensajes": [{"author": "a", "text": "ok", "url": "https://github.com/org/repo/issues/8", "event": "", "date": ""}],
+                },
+            }],
+        }
+        older = {
+            "version": 1,
+            "cards": [{
+                **newer["cards"][0],
+                "title": "Versión vieja",
+                "updated_at": "2026-11-26T12:00:00Z",
+            }],
+        }
+        code, _ = self.request("POST", "/api/import-backup", newer)
+        self.assertEqual(code, 200)
+        code, _ = self.request("POST", "/api/import-backup", older)
+        self.assertEqual(code, 200)
+
+        code, cards = self.request("GET", "/api/cards")
+        self.assertEqual(cards[0]["title"], "Versión más nueva")
+        self.assertEqual(cards[0]["tags"], ["v2"])
 
 
 if __name__ == "__main__":

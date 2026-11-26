@@ -68,6 +68,23 @@ public sealed class GitHubImportService
                 messages.Add(BuildMessage(review, state));
             }
 
+            foreach (var diffComment in await GetPagesAsync($"{api}/pulls/{number}/comments", githubToken, ct))
+            {
+                var body = GetString(diffComment, "body").Trim();
+                if (body.Length == 0)
+                    continue;
+                var filePath = GetString(diffComment, "path");
+                int? line = null;
+                if (diffComment.TryGetProperty("line", out var lineEl) && lineEl.ValueKind == JsonValueKind.Number && lineEl.TryGetInt32(out var l1))
+                    line = l1;
+                else if (diffComment.TryGetProperty("original_line", out var origEl) && origEl.ValueKind == JsonValueKind.Number && origEl.TryGetInt32(out var l2))
+                    line = l2;
+                var eventLabel = !string.IsNullOrEmpty(filePath) && line.HasValue
+                    ? $"DIFF ({filePath}:{line.Value})"
+                    : !string.IsNullOrEmpty(filePath) ? $"DIFF ({filePath})" : "DIFF";
+                messages.Add(BuildMessage(diffComment, eventLabel));
+            }
+
             using var pullDoc = await GetJsonAsync($"{api}/pulls/{number}", githubToken, ct);
             var pull = pullDoc.RootElement;
             var mergedAt = GetString(pull, "merged_at");

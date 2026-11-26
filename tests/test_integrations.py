@@ -84,6 +84,16 @@ class IntegrationsTests(unittest.TestCase):
                     "submitted_at": "2026-01-01T12:00:00Z",
                 },
             ],
+            "https://api.github.com/repos/org/repo/pulls/42/comments?per_page=100&page=1": [
+                {
+                    "user": {"login": "dave"},
+                    "body": "Mejor usar timezone.utc aquí.",
+                    "html_url": "https://github.com/org/repo/pull/42#discussion_r10",
+                    "path": "src/dates.py",
+                    "line": 42,
+                    "created_at": "2026-01-01T11:30:00Z",
+                }
+            ],
             "https://api.github.com/repos/org/repo/pulls/42": {
                 "merged_at": "2026-01-01T13:00:00Z",
                 "merged_by": {"login": "alice"},
@@ -107,6 +117,7 @@ class IntegrationsTests(unittest.TestCase):
             [
                 ("author1", ""),
                 ("bob", ""),
+                ("dave", "DIFF (src/dates.py:42)"),
                 ("carol", "APPROVED"),
                 ("alice", "MERGED"),
             ],

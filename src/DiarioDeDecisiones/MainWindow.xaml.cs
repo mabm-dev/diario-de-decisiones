@@ -80,7 +80,12 @@ public partial class MainWindow : Window
         if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control)
             return;
 
-        if (e.Key == Key.S && _selectedCard != null)
+        if (e.Key == Key.N)
+        {
+            e.Handled = true;
+            NewCardButton_Click(sender, e);
+        }
+        else if (e.Key == Key.S && _selectedCard != null)
         {
             e.Handled = true;
             await SaveSelectedCardAsync(_selectedCard.Published, _selectedCard.Published ? "Cambios guardados." : "Borrador guardado.");
@@ -410,7 +415,12 @@ public partial class MainWindow : Window
 
             TitleBox.Text = card.Title;
             ReasonBox.Text = card.Reason;
-            CardStatusCombo.SelectedIndex = card.Status == "confirmada" ? 0 : 1;
+            CardStatusCombo.SelectedIndex = card.Status switch
+            {
+                "confirmada" => 0,
+                "obsoleta" => 2,
+                _ => 1,
+            };
             TagsBox.Text = string.Join(", ", card.Tags);
 
             SaveDraftButton.Visibility = card.Published ? Visibility.Collapsed : Visibility.Visible;
@@ -421,7 +431,13 @@ public partial class MainWindow : Window
             RefreshThreadButton.Visibility = card.Source.IsGitHub ? Visibility.Visible : Visibility.Collapsed;
             OpenInBrowserButton.Visibility = card.Source.IsGitHub ? Visibility.Visible : Visibility.Collapsed;
 
-            var kindLabel = card.Source.Tipo == "pull_request" ? "PR" : card.Source.Tipo == "issue" ? "Issue" : "Demo";
+            var kindLabel = card.Source.Tipo switch
+            {
+                "pull_request" => "PR",
+                "issue" => "Issue",
+                "manual" => "Manual",
+                _ => "Demo",
+            };
             ThreadHeaderTitle.Text = $"{card.RepoLabel} · {kindLabel} #{card.Source.Numero} ({card.Source.Mensajes.Count} mensajes)";
 
             RenderEvidencePanel();
@@ -1123,6 +1139,66 @@ public partial class MainWindow : Window
         SetStatus($"Exportados {published.Count} archivos ADR (.md) en {dialog.FolderName}.");
     }
 
+    private async void NewCardButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
+
+        await RunBusyAsync("Creando nueva ficha manual…", async ct =>
+        {
+            int newId;
+            if (IsServerMode)
+            {
+                newId = await _server.CreateManualCardAsync("Nueva decisión", "manual", _settings, ct);
+                _cards = await _server.GetCardsAsync(_settings, ct);
+            }
+            else
+            {
+                var card = JournalStore.CreateManualCard(_cards, "Nueva decisión", "manual");
+                newId = card.Id;
+                SaveLocalJournalQuietly();
+            }
+            RefreshCardList(newId);
+            TitleBox.Focus();
+            TitleBox.SelectAll();
+            SetStatus("Ficha manual creada. Edita el título y motivo y guarda con Ctrl+S.");
+        });
+    }
+
+    private async void SyncServerButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
+
+        if (string.IsNullOrWhiteSpace(_settings.ServerUrl))
+        {
+            MessageBox.Show(
+                this,
+                "Configura primero la URL de tu servidor en Ajustes… para poder sincronizar.",
+                "Sincronizar con servidor",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        if (IsServerMode)
+        {
+            await ReloadFromServerAsync();
+            return;
+        }
+
+        await RunBusyAsync("Sincronizando diario local ↔ servidor…", async ct =>
+        {
+            if (_cards.Count > 0)
+                await _server.ImportBackupAsync(_cards, _settings, ct);
+            var remoteCards = await _server.GetCardsAsync(_settings, ct);
+            JournalStore.MergeCards(_cards, remoteCards);
+            SaveLocalJournalQuietly();
+            RefreshCardList(_selectedCard?.Id);
+            SetStatus($"Sincronización bidireccional completada ({_cards.Count} fichas actualizadas en local y servidor).");
+        });
+    }
+
     private async void LoadDemoButton_Click(object sender, RoutedEventArgs e)
     {
         if (!await ConfirmUnsavedChangesAsync())
@@ -1194,6 +1270,8 @@ public partial class MainWindow : Window
         BusyProgress.IsIndeterminate = true;
         CancelBusyButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         CancelBusyButton.IsEnabled = busy;
+        NewCardButton.IsEnabled = !busy;
+        SyncServerButton.IsEnabled = !busy;
         ImportUrlButton.IsEnabled = !busy;
         ImportRepoButton.IsEnabled = !busy;
         SaveDraftButton.IsEnabled = !busy;

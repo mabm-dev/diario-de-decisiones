@@ -53,7 +53,13 @@ public sealed class DecisionCard
     {
         get
         {
-            var kind = Source.Tipo == "pull_request" ? "PR" : Source.Tipo == "issue" ? "Issue" : "Demo";
+            var kind = Source.Tipo switch
+            {
+                "pull_request" => "PR",
+                "issue" => "Issue",
+                "manual" => "Manual",
+                _ => "Demo",
+            };
             var updated = UpdatedAt.Length >= 10 ? " · " + UpdatedAt[..10] : "";
             var tagHint = Tags.Count > 0 ? " · #" + string.Join(" #", Tags.Take(3)) : "";
             return $"{RepoLabel} · {kind} #{Source.Numero}{updated}{tagHint}";

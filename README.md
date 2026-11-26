@@ -4,14 +4,13 @@ Una aplicación portable para Windows (un único `DiarioDeDecisiones.exe` nativo
 
 ## Qué permite hacer
 
-1. **Importar desde GitHub**: por URL individual o por repositorio (`owner/repo`, con filtro por estado y etiqueta), además de **Actualizar hilo** en un clic sin duplicar fichas ni perder ediciones.
+1. **Importar desde GitHub o crear manualmente**: importa por URL individual, por repositorio (`owner/repo`, con filtro por estado y etiqueta) o crea decisiones manuales (**+ Nueva ficha**). En los Pull Requests se incluyen comentarios generales, revisiones, comentarios inline del diff (`archivo:línea`) y el evento de fusión; además puedes **Actualizar hilo** en un clic sin duplicar fichas ni perder ediciones.
 2. **Asistencia IA flexible**:
    - **Copiar consulta IA + Importar respuesta IA** (al estilo de *Eliminity*): copia el hilo con las instrucciones y el esquema JSON para pegarlo en cualquier sesión de IA que ya tengas abierta, sin API ni GPU; al pegar la respuesta, la app valida los campos y verifica que las citas existan en el hilo.
    - **Proponer con IA directo** (opcional): soporta **Toreto** (con confirmación de turno/carga de GPU) o cualquier proveedor compatible con **OpenAI** (*Structured Outputs*).
-3. **Revisar, citar y organizar**: editar citas manualmente con checkboxes por mensaje (con autor, evento y fecha), filtrar por fase, estado y repositorio, y exportar decisiones a **Markdown / ADR** (`docs/decisions/0001-....md`).
-4. **Portátil y servidor**:
-   - Abre y guarda diarios `.json` locales (con lista de **Recientes**), o cambia desde **Ajustes…** a **Modo servidor** apuntando a tu instancia de `app.py` / Docker.
-   - Importa y exporta copias JSON compatibles entre el `.exe` y el servidor.
+3. **Revisar, citar y organizar**: editar citas manualmente con checkboxes por mensaje (resaltando los citados en verde, con autor, evento y fecha), añadir etiquetas (`tags`), gestionar el ciclo de vida (`pendiente`, `confirmada`, `obsoleta`), filtrar por fase, estado y repositorio, y exportar decisiones a **Markdown / ADR** (`docs/decisions/0001-....md`).
+4. **Portátil y servidor con sincronización**:
+   - Abre y guarda diarios `.json` locales (con lista de **Recientes**), cambia desde **Ajustes…** a **Modo servidor**, o pulsa **Sincronizar** para fusionar bidireccionalmente tu archivo local con el servidor respetando siempre las ediciones más recientes (`updated_at`).
 
 ## Criterios de aceptación
 

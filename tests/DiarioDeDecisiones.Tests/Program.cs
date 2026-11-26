@@ -170,5 +170,39 @@ Test("DpapiHelper Protect/Unprotect roundtrip", () =>
     Assert(DpapiHelper.Unprotect(cipher) == "token-secreto-123", "Roundtrip mismatch");
 });
 
+Test("JournalStore supports manual cards, obsoleta status, and timestamp-aware merge", () =>
+{
+    var cards = new List<DecisionCard>();
+    var manual = JournalStore.CreateManualCard(cards, "Elegir SQLite", "mabm-dev/diario");
+    Assert(manual.Source.Tipo == "manual" && manual.RepoLabel == "mabm-dev/diario", "Manual card metadata mismatch");
+
+    manual.Status = "obsoleta";
+    manual.UpdatedAt = "2026-11-27T12:00:00Z";
+    manual.Tags = JournalStore.ParseTags("bd, legacy");
+
+    var olderCopy = new DecisionCard
+    {
+        Id = manual.Id,
+        Title = "Título viejo",
+        Status = "confirmada",
+        UpdatedAt = "2026-11-26T12:00:00Z",
+        Source = manual.Source,
+    };
+    JournalStore.MergeCards(cards, new[] { olderCopy });
+    Assert(manual.Title == "Elegir SQLite" && manual.Status == "obsoleta", "Older card must not overwrite newer edit");
+
+    var newerCopy = new DecisionCard
+    {
+        Id = manual.Id,
+        Title = "SQLite reemplazado",
+        Status = "obsoleta",
+        UpdatedAt = "2026-11-28T12:00:00Z",
+        Tags = new List<string> { "bd", "migracion" },
+        Source = manual.Source,
+    };
+    JournalStore.MergeCards(cards, new[] { newerCopy });
+    Assert(manual.Title == "SQLite reemplazado" && manual.Tags.Contains("migracion"), "Newer card should win merge");
+});
+
 Console.WriteLine($"C# tests: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

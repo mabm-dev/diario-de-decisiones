@@ -161,6 +161,19 @@ def import_thread(url):
             if state == "PENDING" or (state == "COMMENTED" and not body):
                 continue
             messages.append(message(review, state))
+        for diff_comment in pages(f"/pulls/{number}/comments"):
+            body = (diff_comment.get("body") or "").strip()
+            if not body:
+                continue
+            file_path = diff_comment.get("path") or ""
+            line = diff_comment.get("line") or diff_comment.get("original_line")
+            if file_path and line:
+                event_label = f"DIFF ({file_path}:{line})"
+            elif file_path:
+                event_label = f"DIFF ({file_path})"
+            else:
+                event_label = "DIFF"
+            messages.append(message(diff_comment, event_label))
         pull = github(f"/pulls/{number}")
         if pull.get("merged_at"):
             merged_by = (pull.get("merged_by") or {}).get("login", "")

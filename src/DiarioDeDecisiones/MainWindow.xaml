@@ -35,6 +35,12 @@
                 </StackPanel>
 
                 <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <Button x:Name="NewCardButton" Content="+ Nueva ficha"
+                            Margin="0,0,6,0" ToolTip="Crear una decisión manual sin GitHub (Ctrl+N)"
+                            Click="NewCardButton_Click"/>
+                    <Button x:Name="SyncServerButton" Content="Sincronizar" Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,6,0" ToolTip="Sincronizar cambios entre el diario local y tu servidor"
+                            Click="SyncServerButton_Click"/>
                     <Button x:Name="OpenJournalButton" Content="Abrir…" Style="{StaticResource SecondaryButton}"
                             Margin="0,0,6,0" Click="OpenJournalButton_Click"/>
                     <Button x:Name="RecentButton" Content="Recientes ▾" Style="{StaticResource SecondaryButton}"
@@ -113,6 +119,7 @@
                             <ComboBoxItem Content="Todos los estados" Tag=""/>
                             <ComboBoxItem Content="Confirmada" Tag="confirmada"/>
                             <ComboBoxItem Content="Pendiente" Tag="pendiente"/>
+                            <ComboBoxItem Content="Obsoleta" Tag="obsoleta"/>
                         </ComboBox>
                     </Grid>
 
@@ -170,6 +177,9 @@
                                                         <DataTrigger Binding="{Binding Status}" Value="confirmada">
                                                             <Setter Property="Background" Value="{StaticResource ConfirmadaBgBrush}"/>
                                                         </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Status}" Value="obsoleta">
+                                                            <Setter Property="Background" Value="{StaticResource ObsoletaBgBrush}"/>
+                                                        </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </Border.Style>
@@ -180,6 +190,10 @@
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding Status}" Value="confirmada">
                                                                 <Setter Property="Foreground" Value="{StaticResource ConfirmadaInkBrush}"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Status}" Value="obsoleta">
+                                                                <Setter Property="Foreground" Value="{StaticResource ObsoletaInkBrush}"/>
+                                                                <Setter Property="TextDecorations" Value="Strikethrough"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
@@ -242,6 +256,7 @@
                                     <ComboBox x:Name="CardStatusCombo" SelectionChanged="FormField_Changed">
                                         <ComboBoxItem Content="confirmada" Tag="confirmada"/>
                                         <ComboBoxItem Content="pendiente" Tag="pendiente"/>
+                                        <ComboBoxItem Content="obsoleta" Tag="obsoleta"/>
                                     </ComboBox>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
@@ -326,7 +341,7 @@
                         Visibility="Collapsed" Click="CancelBusyButton_Click"/>
                 <ProgressBar x:Name="BusyProgress" DockPanel.Dock="Right" Width="160" Height="12"
                              IsIndeterminate="True" Visibility="Collapsed" VerticalAlignment="Center"/>
-                <TextBlock x:Name="StatusText" Text="Listo. Atajos: Ctrl+S guardar · Ctrl+F buscar · Ctrl+O abrir"
+                <TextBlock x:Name="StatusText" Text="Listo. Atajos: Ctrl+N nueva · Ctrl+S guardar · Ctrl+F buscar · Ctrl+O abrir"
                            Foreground="{StaticResource MutedInkBrush}" FontSize="12.5" VerticalAlignment="Center"/>
             </DockPanel>
         </Border>

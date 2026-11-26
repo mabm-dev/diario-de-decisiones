@@ -19,6 +19,8 @@
         <SolidColorBrush x:Key="ConfirmadaInkBrush" Color="#194D33"/>
         <SolidColorBrush x:Key="PendienteBgBrush" Color="#F5EBD1"/>
         <SolidColorBrush x:Key="PendienteInkBrush" Color="#694C0C"/>
+        <SolidColorBrush x:Key="ObsoletaBgBrush" Color="#E6E7E6"/>
+        <SolidColorBrush x:Key="ObsoletaInkBrush" Color="#4B524B"/>
 
         <Style TargetType="Button">
             <Setter Property="Background" Value="{StaticResource PrimaryBrush}"/>

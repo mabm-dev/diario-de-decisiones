@@ -35,6 +35,8 @@
   .badge { display: inline-block; font-size: .85rem; font-weight: 600; padding: .15rem .55rem; border-radius: 999px; margin-bottom: .5rem; }
   .badge-confirmada { background: #dff2e7; color: #194d33; }
   .badge-pendiente { background: #f5ebd1; color: #694c0c; }
+  .badge-obsoleta { background: #e6e7e6; color: #4b524b; text-decoration: line-through; }
+  .tag-pill { display: inline-block; font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; background: #efede4; color: #3d473d; margin: 0 .35rem .35rem 0; }
   .evidence-list { padding-left: 1.25rem; }
   .evidence-item { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .25rem 0; }
   .message-header { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
@@ -49,6 +51,7 @@
     </label>
     <div class="actions">
       <button>Importar de GitHub</button>
+      <button id="new-card" type="button" class="secondary">+ Nueva ficha</button>
       <button id="load" type="button" class="secondary">Cargar conversaciones de demo</button>
       <a class="button secondary" href="/api/export" download="diario-decisiones.json">Exportar JSON</a>
       <button id="import-backup-btn" type="button" class="secondary">Importar JSON</button>
@@ -74,6 +77,7 @@
           <option value="">Todos los estados</option>
           <option value="confirmada">Confirmadas</option>
           <option value="pendiente">Pendientes</option>
+          <option value="obsoleta">Obsoletas</option>
         </select>
       </label>
     </div>
