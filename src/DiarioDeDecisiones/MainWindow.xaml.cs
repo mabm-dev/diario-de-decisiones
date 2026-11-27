@@ -30,8 +30,8 @@ public partial class MainWindow : Window
     private DecisionCard? _selectedCard;
     private List<string> _editingEvidence = new();
     private string _currentFilePath = "";
-    private bool _suppressFilters;
-    private bool _suppressDirty;
+    private bool _suppressFilters = true;
+    private bool _suppressDirty = true;
     private bool _revertingSelection;
     private bool _isDirty;
     private CancellationTokenSource? _activeCts;
@@ -39,6 +39,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _suppressFilters = false;
+        _suppressDirty = false;
         Loaded += MainWindow_Loaded;
     }
 
@@ -307,7 +309,7 @@ public partial class MainWindow : Window
 
     private void ApplyFilters(int? selectCardId = null)
     {
-        if (_suppressFilters)
+        if (_suppressFilters || SearchBox == null || StageFilterCombo == null || StatusFilterCombo == null || RepoFilterCombo == null || CardsListBox == null)
             return;
 
         var search = NormalizeForSearch(SearchBox.Text.Trim());
@@ -477,6 +479,8 @@ public partial class MainWindow : Window
 
     private void UpdateSupersededPanelVisibility()
     {
+        if (CardStatusCombo == null || SupersededByPanel == null)
+            return;
         var selectedStatus = (CardStatusCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString();
         SupersededByPanel.Visibility = selectedStatus == "obsoleta" ? Visibility.Visible : Visibility.Collapsed;
     }
