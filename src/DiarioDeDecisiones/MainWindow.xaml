@@ -34,28 +34,19 @@
                     </Border>
                 </StackPanel>
 
-                <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="NewCardButton" Content="+ Nueva ficha"
                             Margin="0,0,6,0" ToolTip="Crear una decisión manual sin GitHub (Ctrl+N)"
                             Click="NewCardButton_Click"/>
                     <Button x:Name="SyncServerButton" Content="Sincronizar" Style="{StaticResource SecondaryButton}"
                             Margin="0,0,6,0" ToolTip="Sincronizar cambios entre el diario local y tu servidor"
                             Click="SyncServerButton_Click"/>
-                    <Button x:Name="OpenJournalButton" Content="Abrir…" Style="{StaticResource SecondaryButton}"
-                            Margin="0,0,6,0" Click="OpenJournalButton_Click"/>
-                    <Button x:Name="RecentButton" Content="Recientes ▾" Style="{StaticResource SecondaryButton}"
-                            Margin="0,0,6,0" Click="RecentButton_Click"/>
-                    <Button x:Name="SaveAsButton" Content="Guardar como…" Style="{StaticResource SecondaryButton}"
-                            Margin="0,0,6,0" Click="SaveAsButton_Click"/>
-                    <Button x:Name="ImportBackupButton" Content="Importar JSON…" Style="{StaticResource SecondaryButton}"
-                            Margin="0,0,6,0" Click="ImportBackupButton_Click"/>
-                    <Button x:Name="ExportAllAdrButton" Content="Exportar ADRs…" Style="{StaticResource SecondaryButton}"
-                            Margin="0,0,6,0" Click="ExportAllAdrButton_Click"/>
-                    <Button x:Name="LoadDemoButton" Content="Demo" Style="{StaticResource SecondaryButton}"
-                            Margin="0,0,6,0" Click="LoadDemoButton_Click"/>
+                    <Button x:Name="FileMenuButton" Content="Archivo ▾" Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,6,0" ToolTip="Abrir, recientes, guardar copia, importar JSON, exportar ADRs o demo"
+                            Click="FileMenuButton_Click"/>
                     <Button x:Name="SettingsButton" Content="Ajustes…" Style="{StaticResource SecondaryButton}"
                             Click="SettingsButton_Click"/>
-                </WrapPanel>
+                </StackPanel>
             </DockPanel>
         </Border>
 
@@ -68,16 +59,21 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="GitHub:" FontWeight="SemiBold" VerticalAlignment="Center"
                            Margin="0,0,10,0" Foreground="{StaticResource InkBrush}"/>
                 <TextBox x:Name="GitHubUrlBox" Grid.Column="1" VerticalContentAlignment="Center"
+                         Tag="Pega la URL HTTPS de un issue o pull request de GitHub…"
                          ToolTip="Pega la URL HTTPS de un issue o pull request de GitHub"
                          KeyDown="GitHubUrlBox_KeyDown"/>
                 <Button x:Name="ImportUrlButton" Grid.Column="2" Content="Importar URL" Margin="8,0,0,0"
                         Click="ImportUrlButton_Click"/>
                 <Button x:Name="ImportRepoButton" Grid.Column="3" Content="Importar repo…" Style="{StaticResource SecondaryButton}"
                         Margin="6,0,0,0" Click="ImportRepoButton_Click"/>
+                <Button x:Name="PullWatchedButton" Grid.Column="4" Content="Traer novedades" Style="{StaticResource SecondaryButton}"
+                        Margin="6,0,0,0" ToolTip="Importa los últimos issues/PRs de tus repos seguidos (o de los repos ya presentes en el diario)"
+                        Click="PullWatchedButton_Click"/>
             </Grid>
         </Border>
 
@@ -101,7 +97,8 @@
                     </Grid.RowDefinitions>
 
                     <TextBox x:Name="SearchBox" Grid.Row="0" Margin="0,0,0,8"
-                             ToolTip="Buscar por título, motivo, estado o repositorio"
+                             Tag="Buscar por título, motivo, repo o etiqueta…"
+                             ToolTip="Buscar por título, motivo, estado, repositorio o etiqueta"
                              TextChanged="FilterChanged"/>
 
                     <Grid Grid.Row="1" Margin="0,0,0,8">
@@ -238,11 +235,13 @@
 
                             <!-- Decision Fields -->
                             <TextBlock Text="Decisión (máx. 200 caracteres)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
-                            <TextBox x:Name="TitleBox" MaxLength="200" Margin="0,0,0,10" TextChanged="FormField_Changed"/>
+                            <TextBox x:Name="TitleBox" MaxLength="200" Margin="0,0,0,10"
+                                     Tag="Resumen breve de lo acordado…" TextChanged="FormField_Changed"/>
 
                             <TextBlock Text="Motivo (vacío si no consta en la conversación)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
                             <TextBox x:Name="ReasonBox" MaxLength="4000" AcceptsReturn="True" TextWrapping="Wrap"
                                      MinHeight="78" MaxHeight="180" VerticalScrollBarVisibility="Auto" Margin="0,0,0,10"
+                                     Tag="Por qué se tomó esta decisión (déjalo vacío si no consta)…"
                                      TextChanged="FormField_Changed"/>
 
                             <Grid Margin="0,0,0,10">
@@ -260,15 +259,15 @@
                                     </ComboBox>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
-                                    <TextBlock Text="Etiquetas (separadas por comas, ej. arquitectura, ci)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="TagsBox" MaxLength="200" TextChanged="FormField_Changed"/>
+                                    <TextBlock Text="Etiquetas (separadas por comas)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="TagsBox" MaxLength="200" Tag="arquitectura, ci, bd" TextChanged="FormField_Changed"/>
                                 </StackPanel>
                             </Grid>
 
                             <!-- Manual Project/Repo Row (only for manual cards) -->
                             <StackPanel x:Name="ManualRepoPanel" Visibility="Collapsed" Margin="0,0,0,10">
-                                <TextBlock Text="Proyecto / repositorio de esta ficha manual (ej. mabm-dev/toreto)" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
-                                <TextBox x:Name="ManualRepoBox" MaxLength="100" TextChanged="FormField_Changed"/>
+                                <TextBlock Text="Proyecto / repositorio de esta ficha manual" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,4"/>
+                                <TextBox x:Name="ManualRepoBox" MaxLength="100" Tag="ej. mabm-dev/toreto" TextChanged="FormField_Changed"/>
                             </StackPanel>
 
                             <!-- Superseded By Row (visible when status == obsoleta) -->
@@ -288,6 +287,9 @@
                                         Click="PublishButton_Click"/>
                                 <Button x:Name="UnpublishButton" Content="Volver a borrador" Style="{StaticResource SecondaryButton}"
                                         Margin="6,0,0,0" Visibility="Collapsed" Click="UnpublishButton_Click"/>
+                                <Button x:Name="CopyAdrButton" Content="Copiar ADR" Style="{StaticResource SecondaryButton}"
+                                        Margin="6,0,0,0" ToolTip="Copiar esta ficha como Markdown ADR al portapapeles"
+                                        Click="CopyAdrButton_Click"/>
                                 <Button x:Name="ExportAdrButton" Content="Exportar ADR" Style="{StaticResource SecondaryButton}"
                                         Margin="6,0,0,0" Click="ExportAdrButton_Click"/>
                                 <Button x:Name="DeleteCardButton" Content="Eliminar" Style="{StaticResource DangerButton}"
@@ -326,7 +328,8 @@
                                         <Button x:Name="AddManualLinkButton" DockPanel.Dock="Right" Content="+ Añadir enlace"
                                                 Style="{StaticResource SmallSecondaryButton}" Margin="8,0,0,0"
                                                 Click="AddManualLinkButton_Click"/>
-                                        <TextBox x:Name="ManualLinkBox" ToolTip="Pega un enlace HTTP/HTTPS de referencia (commit, doc, conversación)"/>
+                                        <TextBox x:Name="ManualLinkBox" Tag="https://… (commit, documento o conversación)"
+                                                 ToolTip="Pega un enlace HTTP/HTTPS de referencia (commit, doc, conversación)"/>
                                     </DockPanel>
                                 </StackPanel>
                             </Border>

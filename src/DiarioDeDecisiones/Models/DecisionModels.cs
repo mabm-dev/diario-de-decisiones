@@ -176,6 +176,8 @@ public sealed class AppSettings
     public string OpenAiApiKeyProtected { get; set; } = "";
     public string OpenAiModel { get; set; } = "gpt-4.1-mini";
     public string OpenAiBaseUrl { get; set; } = "https://api.openai.com/v1";
+    public List<string> WatchedRepos { get; set; } = new();
+    public int WatchedReposLimit { get; set; } = 5;
     public List<RecentJournalEntry> RecentJournals { get; set; } = new();
 }
 

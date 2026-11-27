@@ -57,7 +57,26 @@
                     <TextBlock Text="GitHub (opcional)" FontWeight="SemiBold" Margin="0,0,0,4"/>
                     <TextBlock Text="Token personal (sube el límite de 60 a 5.000 req/h y permite importar repos privados)."
                                FontSize="12" Foreground="{StaticResource MutedInkBrush}" TextWrapping="Wrap"/>
-                    <PasswordBox x:Name="GitHubTokenBox" Margin="0,4,0,0"/>
+                    <PasswordBox x:Name="GitHubTokenBox" Margin="0,4,0,10"/>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="110"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Repositorios seguidos (uno por línea, para «Traer novedades»)"
+                                       FontSize="12" Foreground="{StaticResource MutedInkBrush}" TextWrapping="Wrap"/>
+                            <TextBox x:Name="WatchedReposBox" Margin="0,3,0,0" AcceptsReturn="True" Height="68"
+                                     VerticalScrollBarVisibility="Auto"
+                                     Tag="mabm-dev/toreto&#x0a;mabm-dev/fulgor-medieval"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Hilos por repo" FontSize="12" Foreground="{StaticResource MutedInkBrush}"/>
+                            <TextBox x:Name="WatchedLimitBox" Margin="0,3,0,0" Text="5"/>
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
 

@@ -224,13 +224,21 @@ public static class JournalStore
     public static int MergeCards(List<DecisionCard> target, IEnumerable<DecisionCard> incoming)
     {
         var count = 0;
+        var idMap = new Dictionary<int, int>();
+        var pendingSuperseded = new List<(DecisionCard Card, int RawRef)>();
+
         foreach (var item in incoming)
         {
             if (string.IsNullOrWhiteSpace(item.Title))
                 continue;
+            var incomingId = item.Id;
+            var incomingSuperseded = item.SupersededBy;
             var incomingUpdated = string.IsNullOrWhiteSpace(item.UpdatedAt)
                 ? DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
                 : item.UpdatedAt;
+
+            DecisionCard resolvedCard;
+            var applySuperseded = false;
 
             if (item.Source.IsGitHub)
             {
@@ -240,6 +248,7 @@ public static class JournalStore
 
                 if (existing != null)
                 {
+                    resolvedCard = existing;
                     if (item.Source.Mensajes.Count >= existing.Source.Mensajes.Count)
                         existing.Source = item.Source;
                     if (IsNewerOrEqual(incomingUpdated, existing.UpdatedAt))
@@ -251,13 +260,15 @@ public static class JournalStore
                         var validUrls = existing.Source.Mensajes.Select(m => m.Url).Where(u => !string.IsNullOrEmpty(u)).ToHashSet();
                         existing.Evidence = item.Evidence.Where(validUrls.Contains).Distinct().ToList();
                         existing.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
-                        existing.SupersededBy = item.Status == "obsoleta" && item.SupersededBy != existing.Id ? item.SupersededBy : null;
+                        existing.SupersededBy = null;
                         existing.UpdatedAt = incomingUpdated;
+                        applySuperseded = existing.Status == "obsoleta" && incomingSuperseded.HasValue;
                     }
                 }
                 else
                 {
                     var card = UpsertGitHubThread(target, item.Source);
+                    resolvedCard = card;
                     card.Title = item.Title.Trim();
                     card.Reason = item.Reason.Trim();
                     card.Status = NormalizeStatus(item.Status);
@@ -265,8 +276,9 @@ public static class JournalStore
                     var validUrls = item.Source.Mensajes.Select(m => m.Url).Where(u => !string.IsNullOrEmpty(u)).ToHashSet();
                     card.Evidence = item.Evidence.Where(validUrls.Contains).Distinct().ToList();
                     card.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
-                    card.SupersededBy = card.Status == "obsoleta" && item.SupersededBy != card.Id ? item.SupersededBy : null;
+                    card.SupersededBy = null;
                     card.UpdatedAt = incomingUpdated;
+                    applySuperseded = card.Status == "obsoleta" && incomingSuperseded.HasValue;
                 }
             }
             else
@@ -282,6 +294,7 @@ public static class JournalStore
 
                 if (existing != null)
                 {
+                    resolvedCard = existing;
                     if (IsNewerOrEqual(incomingUpdated, existing.UpdatedAt))
                     {
                         existing.Title = item.Title.Trim();
@@ -289,7 +302,7 @@ public static class JournalStore
                         existing.Status = NormalizeStatus(item.Status);
                         existing.Published = item.Published;
                         existing.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
-                        existing.SupersededBy = existing.Status == "obsoleta" && item.SupersededBy != existing.Id ? item.SupersededBy : null;
+                        existing.SupersededBy = null;
                         if (isManual)
                         {
                             existing.Evidence = item.Evidence.Where(IsValidHttpUrl).Distinct().ToList();
@@ -301,6 +314,7 @@ public static class JournalStore
                             existing.Source = item.Source;
                         }
                         existing.UpdatedAt = incomingUpdated;
+                        applySuperseded = existing.Status == "obsoleta" && incomingSuperseded.HasValue;
                     }
                 }
                 else
@@ -314,12 +328,27 @@ public static class JournalStore
                     }
                     item.Status = NormalizeStatus(item.Status);
                     item.Tags = ParseTags(string.Join(",", item.Tags ?? new List<string>()));
-                    item.SupersededBy = item.Status == "obsoleta" && item.SupersededBy != item.Id ? item.SupersededBy : null;
+                    item.SupersededBy = null;
                     item.UpdatedAt = incomingUpdated;
                     target.Add(item);
+                    resolvedCard = item;
+                    applySuperseded = item.Status == "obsoleta" && incomingSuperseded.HasValue;
                 }
             }
+
+            if (incomingId > 0)
+                idMap[incomingId] = resolvedCard.Id;
+            if (applySuperseded && incomingSuperseded.HasValue)
+                pendingSuperseded.Add((resolvedCard, incomingSuperseded.Value));
             count++;
+        }
+
+        var existingIds = target.Select(c => c.Id).ToHashSet();
+        foreach (var (card, rawRef) in pendingSuperseded)
+        {
+            var mapped = idMap.TryGetValue(rawRef, out var m) ? m : rawRef;
+            if (mapped != card.Id && existingIds.Contains(mapped))
+                card.SupersededBy = mapped;
         }
         return count;
     }

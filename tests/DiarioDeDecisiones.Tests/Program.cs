@@ -236,5 +236,36 @@ Test("Manual cards with same numeric ID but distinct UID never collide on merge,
     Assert(md.Contains($"- **Sustituida por**: #{laptopCards[1].Id} (Decisión del servidor)"), "ADR missing superseded_by");
 });
 
+Test("MergeCards remaps SupersededBy IDs safely when incoming cards shift numeric IDs", () =>
+{
+    var target = new List<DecisionCard>();
+    JournalStore.CreateManualCard(target, "Existente 4", "server");
+    JournalStore.CreateManualCard(target, "Existente 5", "server");
+
+    var incomingOld = new DecisionCard
+    {
+        Id = 4,
+        Title = "Vieja remota",
+        Status = "obsoleta",
+        SupersededBy = 5,
+        UpdatedAt = "2026-11-27T10:00:00Z",
+        Source = new ThreadSource { Tipo = "manual", Numero = 4, Uid = "uid-old-1", Repo = "demo" },
+    };
+    var incomingNew = new DecisionCard
+    {
+        Id = 5,
+        Title = "Nueva remota",
+        Status = "confirmada",
+        UpdatedAt = "2026-11-27T11:00:00Z",
+        Source = new ThreadSource { Tipo = "manual", Numero = 5, Uid = "uid-new-2", Repo = "demo" },
+    };
+
+    JournalStore.MergeCards(target, new[] { incomingOld, incomingNew });
+    var mergedOld = target.First(c => c.Source.Uid == "uid-old-1");
+    var mergedNew = target.First(c => c.Source.Uid == "uid-new-2");
+    Assert(mergedNew.Id != 5, "Incoming replacement should get a shifted ID");
+    Assert(mergedOld.SupersededBy == mergedNew.Id, $"Expected SupersededBy={mergedNew.Id}, got {mergedOld.SupersededBy}");
+});
+
 Console.WriteLine($"C# tests: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

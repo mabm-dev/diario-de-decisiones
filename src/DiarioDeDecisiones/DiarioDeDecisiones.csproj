@@ -9,7 +9,7 @@
     <RootNamespace>DiarioDeDecisiones</RootNamespace>
     <ApplicationIcon>Assets\diario.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.4.2</Version>
+    <Version>0.5.0</Version>
     <Product>Diario de decisiones</Product>
   </PropertyGroup>
   <ItemGroup>

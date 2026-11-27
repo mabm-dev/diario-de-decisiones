@@ -400,9 +400,12 @@ def _import_backup_cards(database, raw_cards):
     if not isinstance(raw_cards, list) or len(raw_cards) > 2000:
         raise ValueError("El archivo de copia no contiene una lista válida de fichas.")
     imported = 0
+    id_map = {}
+    pending_superseded = []
     for item in raw_cards:
         if not isinstance(item, dict):
             raise ValueError("Formato de ficha inválido en la copia.")
+        incoming_id = item.get("id")
         title = item.get("title")
         reason = item.get("reason", "")
         status = item.get("status")
@@ -425,6 +428,8 @@ def _import_backup_cards(database, raw_cards):
             raise ValueError("Una de las fichas de la copia no cumple las validaciones.")
         source_url = source.get("url")
         tags_json = json.dumps(tags, ensure_ascii=False)
+        resolved_id = None
+        should_apply_superseded = False
         if isinstance(source_url, str) and source_url.strip():
             valid_urls = {
                 m["url"] for m in source.get("mensajes", [])
@@ -441,6 +446,7 @@ def _import_backup_cards(database, raw_cards):
             serialized = json.dumps(source, ensure_ascii=False)
             if existing:
                 card_id = existing["card_id"]
+                resolved_id = card_id
                 existing_source = json.loads(existing["conversation"])
                 if len(source.get("mensajes", [])) >= len(existing_source.get("mensajes", [])):
                     database.execute(
@@ -448,27 +454,29 @@ def _import_backup_cards(database, raw_cards):
                         (serialized, card_id),
                     )
                 if _is_newer_timestamp(updated_at, existing["updated_at"]):
-                    safe_superseded = superseded_by if superseded_by != card_id else None
                     database.execute(
-                        "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ?, tags = ?, superseded_by = ? WHERE id = ?",
-                        (title.strip(), reason.strip(), status, int(published), updated_at, tags_json, safe_superseded, card_id),
+                        "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, updated_at = ?, tags = ?, superseded_by = NULL WHERE id = ?",
+                        (title.strip(), reason.strip(), status, int(published), updated_at, tags_json, card_id),
                     )
                     database.execute(
                         "UPDATE github_sources SET evidence = ? WHERE card_id = ?",
                         (json.dumps(clean_evidence), card_id),
                     )
+                    should_apply_superseded = status == "obsoleta" and superseded_by is not None
             else:
                 demo_max = max(_load_demo_conversations(), default=0)
                 cursor = database.execute(
                     "INSERT INTO cards(id, title, reason, status, published, updated_at, tags, superseded_by) "
-                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ?, ? FROM cards",
-                    (demo_max, title.strip(), reason.strip(), status, int(published), updated_at, tags_json, superseded_by),
+                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ?, NULL FROM cards",
+                    (demo_max, title.strip(), reason.strip(), status, int(published), updated_at, tags_json),
                 )
                 card_id = cursor.lastrowid
+                resolved_id = card_id
                 database.execute(
                     "INSERT INTO github_sources(card_id, identity, conversation, evidence) VALUES (?, ?, ?, ?)",
                     (card_id, identity, serialized, json.dumps(clean_evidence)),
                 )
+                should_apply_superseded = status == "obsoleta" and superseded_by is not None
         else:
             source_copy = dict(source)
             is_manual = source_copy.get("tipo") == "manual" or bool(source_copy.get("uid"))
@@ -491,38 +499,51 @@ def _import_backup_cards(database, raw_cards):
                         (numero,),
                     ).fetchone()
             if existing:
+                resolved_id = existing["id"]
                 if _is_newer_timestamp(updated_at, existing["updated_at"]):
-                    safe_superseded = superseded_by if superseded_by != existing["id"] else None
                     database.execute(
                         "UPDATE cards SET title = ?, reason = ?, status = ?, published = ?, "
-                        "source_snapshot = ?, updated_at = ?, tags = ?, superseded_by = ? WHERE id = ?",
-                        (title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json, safe_superseded, existing["id"]),
+                        "source_snapshot = ?, updated_at = ?, tags = ?, superseded_by = NULL WHERE id = ?",
+                        (title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json, existing["id"]),
                     )
+                    should_apply_superseded = status == "obsoleta" and superseded_by is not None
             elif (
                 not is_manual
                 and _valid_card_id(source_copy.get("numero"))
                 and not database.execute("SELECT 1 FROM cards WHERE id = ?", (source_copy["numero"],)).fetchone()
             ):
+                resolved_id = source_copy["numero"]
                 database.execute(
                     "INSERT INTO cards(id, title, reason, status, published, source_snapshot, updated_at, tags, superseded_by) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (source_copy["numero"], title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json, superseded_by),
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                    (resolved_id, title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json),
                 )
+                should_apply_superseded = status == "obsoleta" and superseded_by is not None
             else:
                 demo_max = max(_load_demo_conversations(), default=0)
                 cursor = database.execute(
                     "INSERT INTO cards(id, title, reason, status, published, source_snapshot, updated_at, tags, superseded_by) "
-                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ?, ?, ? FROM cards",
-                    (demo_max, title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json, superseded_by),
+                    "SELECT MAX(?, COALESCE(MAX(id), 0)) + 1, ?, ?, ?, ?, ?, ?, ?, NULL FROM cards",
+                    (demo_max, title.strip(), reason.strip(), status, int(published), snapshot, updated_at, tags_json),
                 )
+                resolved_id = cursor.lastrowid
                 if is_manual:
-                    new_id = cursor.lastrowid
-                    source_copy["numero"] = new_id
+                    source_copy["numero"] = resolved_id
                     database.execute(
                         "UPDATE cards SET source_snapshot = ? WHERE id = ?",
-                        (json.dumps(source_copy, ensure_ascii=False), new_id),
+                        (json.dumps(source_copy, ensure_ascii=False), resolved_id),
                     )
+                should_apply_superseded = status == "obsoleta" and superseded_by is not None
+        if _valid_card_id(incoming_id) and resolved_id is not None:
+            id_map[incoming_id] = resolved_id
+        if should_apply_superseded and resolved_id is not None:
+            pending_superseded.append((resolved_id, superseded_by))
         imported += 1
+
+    for target_id, raw_ref in pending_superseded:
+        mapped_ref = id_map.get(raw_ref, raw_ref)
+        if mapped_ref != target_id and database.execute("SELECT 1 FROM cards WHERE id = ?", (mapped_ref,)).fetchone():
+            database.execute("UPDATE cards SET superseded_by = ? WHERE id = ?", (mapped_ref, target_id))
     return imported
 
 

@@ -554,6 +554,43 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(server_card["source"]["repo"], "mabm-dev/diario")
         self.assertEqual(server_card["evidence"], ["https://github.com/mabm-dev/diario-de-decisiones"])
 
+    def test_import_backup_remaps_superseded_by_when_ids_shift(self):
+        # El servidor ya ocupa los IDs 4 y 5 con otras fichas manuales
+        self.request("POST", "/api/cards/new", {"title": "Servidor A"})
+        self.request("POST", "/api/cards/new", {"title": "Servidor B"})
+
+        # El portátil sube sus propias fichas 4 (obsoleta -> 5) y 5 (reemplazo) con UIDs distintos
+        backup = {
+            "version": 1,
+            "cards": [
+                {
+                    "id": 4,
+                    "title": "Portátil vieja",
+                    "status": "obsoleta",
+                    "published": True,
+                    "superseded_by": 5,
+                    "updated_at": "2026-11-27T10:00:00Z",
+                    "source": {"tipo": "manual", "numero": 4, "uid": "aaaa-1111", "repo": "demo", "mensajes": []},
+                },
+                {
+                    "id": 5,
+                    "title": "Portátil nueva",
+                    "status": "confirmada",
+                    "published": True,
+                    "updated_at": "2026-11-27T11:00:00Z",
+                    "source": {"tipo": "manual", "numero": 5, "uid": "bbbb-2222", "repo": "demo", "mensajes": []},
+                },
+            ],
+        }
+        code, _ = self.request("POST", "/api/import-backup", backup)
+        self.assertEqual(code, 200)
+
+        code, cards = self.request("GET", "/api/cards")
+        old_laptop = next(c for c in cards if c["source"].get("uid") == "aaaa-1111")
+        new_laptop = next(c for c in cards if c["source"].get("uid") == "bbbb-2222")
+        self.assertNotEqual(new_laptop["id"], 5)
+        self.assertEqual(old_laptop["superseded_by"], new_laptop["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

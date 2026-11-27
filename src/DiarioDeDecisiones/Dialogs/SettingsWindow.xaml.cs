@@ -23,6 +23,8 @@ public partial class SettingsWindow : Window
         ServerPasswordBox.Password = DpapiHelper.Unprotect(settings.ServerPasswordProtected);
 
         GitHubTokenBox.Password = DpapiHelper.Unprotect(settings.GitHubTokenProtected);
+        WatchedReposBox.Text = string.Join(Environment.NewLine, settings.WatchedRepos ?? new List<string>());
+        WatchedLimitBox.Text = Math.Clamp(settings.WatchedReposLimit <= 0 ? 5 : settings.WatchedReposLimit, 1, 20).ToString();
         ToretoUrlBox.Text = settings.ToretoUrl;
         ToretoTokenBox.Password = DpapiHelper.Unprotect(settings.ToretoTokenProtected);
         OpenAiKeyBox.Password = DpapiHelper.Unprotect(settings.OpenAiApiKeyProtected);
@@ -81,6 +83,15 @@ public partial class SettingsWindow : Window
         _settings.ServerUser = string.IsNullOrWhiteSpace(ServerUserBox.Text) ? "admin" : ServerUserBox.Text.Trim();
         _settings.ServerPasswordProtected = DpapiHelper.Protect(ServerPasswordBox.Password);
         _settings.GitHubTokenProtected = DpapiHelper.Protect(GitHubTokenBox.Password.Trim());
+        _settings.WatchedRepos = WatchedReposBox.Text
+            .Split(new[] { '\r', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(r => r.Trim())
+            .Where(r => r.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        _settings.WatchedReposLimit = int.TryParse(WatchedLimitBox.Text.Trim(), out var lim)
+            ? Math.Clamp(lim, 1, 20)
+            : 5;
         _settings.ToretoUrl = ToretoUrlBox.Text.Trim();
         _settings.ToretoTokenProtected = DpapiHelper.Protect(ToretoTokenBox.Password.Trim());
         _settings.OpenAiApiKeyProtected = DpapiHelper.Protect(OpenAiKeyBox.Password.Trim());

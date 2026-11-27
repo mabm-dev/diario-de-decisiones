@@ -1086,12 +1086,18 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RecentButton_Click(object sender, RoutedEventArgs e)
+    private void FileMenuButton_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu();
+
+        var openItem = new MenuItem { Header = "Abrir diario… (Ctrl+O)" };
+        openItem.Click += OpenJournalButton_Click;
+        menu.Items.Add(openItem);
+
+        var recentSubmenu = new MenuItem { Header = "Diarios recientes" };
         if (_settings.RecentJournals.Count == 0)
         {
-            menu.Items.Add(new MenuItem { Header = "(Sin diarios recientes)", IsEnabled = false });
+            recentSubmenu.Items.Add(new MenuItem { Header = "(Sin diarios recientes)", IsEnabled = false });
         }
         else
         {
@@ -1108,10 +1114,31 @@ public partial class MainWindow : Window
                     if (await ConfirmUnsavedChangesAsync())
                         OpenLocalJournalFile(filePath);
                 };
-                menu.Items.Add(item);
+                recentSubmenu.Items.Add(item);
             }
         }
+        menu.Items.Add(recentSubmenu);
+
+        var saveAsItem = new MenuItem { Header = "Guardar copia como…" };
+        saveAsItem.Click += SaveAsButton_Click;
+        menu.Items.Add(saveAsItem);
+
         menu.Items.Add(new Separator());
+
+        var importJsonItem = new MenuItem { Header = "Importar y fusionar JSON…" };
+        importJsonItem.Click += ImportBackupButton_Click;
+        menu.Items.Add(importJsonItem);
+
+        var exportAdrsItem = new MenuItem { Header = "Exportar todas las publicadas a ADR (.md)…" };
+        exportAdrsItem.Click += ExportAllAdrButton_Click;
+        menu.Items.Add(exportAdrsItem);
+
+        var demoItem = new MenuItem { Header = "Cargar conversaciones de demo" };
+        demoItem.Click += LoadDemoButton_Click;
+        menu.Items.Add(demoItem);
+
+        menu.Items.Add(new Separator());
+
         var openFolder = new MenuItem { Header = "Abrir carpeta de datos" };
         openFolder.Click += (_, _) =>
         {
@@ -1122,8 +1149,123 @@ public partial class MainWindow : Window
                 Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
         };
         menu.Items.Add(openFolder);
-        menu.PlacementTarget = RecentButton;
+
+        menu.PlacementTarget = FileMenuButton;
         menu.IsOpen = true;
+    }
+
+    private void CopyAdrButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedCard == null)
+            return;
+        var markdown = JournalStore.BuildAdrMarkdown(_selectedCard, _cards);
+        Clipboard.SetText(markdown);
+        SetStatus("ADR copiado al portapapeles en formato Markdown.");
+    }
+
+    private async void PullWatchedButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await ConfirmUnsavedChangesAsync())
+            return;
+
+        var repos = (_settings.WatchedRepos ?? new List<string>())
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (repos.Count == 0)
+        {
+            repos = _cards
+                .Where(c => c.Source.IsGitHub && !string.IsNullOrWhiteSpace(c.Source.Repo))
+                .Select(c => c.Source.Repo)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        if (repos.Count == 0)
+        {
+            MessageBox.Show(
+                this,
+                "Configura tus repositorios seguidos en Ajustes… (o importa primero algún hilo de GitHub) para usar «Traer novedades».",
+                "Traer novedades",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var perRepoLimit = Math.Clamp(_settings.WatchedReposLimit <= 0 ? 5 : _settings.WatchedReposLimit, 1, 20);
+        await RunBusyAsync($"Buscando novedades en {repos.Count} repositorios…", async ct =>
+        {
+            var token = DpapiHelper.Unprotect(_settings.GitHubTokenProtected);
+            var allUrls = new List<string>();
+            foreach (var repo in repos)
+            {
+                ct.ThrowIfCancellationRequested();
+                SetStatus($"Listando últimos {perRepoLimit} hilos de {repo}…");
+                var urls = await _gitHub.ListRepoThreadUrlsAsync(repo, "all", null, perRepoLimit, token, ct);
+                foreach (var url in urls)
+                {
+                    if (!allUrls.Contains(url, StringComparer.OrdinalIgnoreCase))
+                        allUrls.Add(url);
+                }
+            }
+
+            if (allUrls.Count == 0)
+            {
+                SetStatus("No se encontraron hilos nuevos en los repositorios seguidos.");
+                return;
+            }
+
+            BusyProgress.IsIndeterminate = false;
+            BusyProgress.Minimum = 0;
+            BusyProgress.Maximum = allUrls.Count;
+            BusyProgress.Value = 0;
+
+            int lastId = 0;
+            int importedCount = 0;
+            bool cancelled = false;
+            for (int i = 0; i < allUrls.Count; i++)
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    cancelled = true;
+                    break;
+                }
+                SetStatus($"Actualizando {i + 1}/{allUrls.Count}: {allUrls[i]}");
+                try
+                {
+                    if (IsServerMode)
+                    {
+                        lastId = await _server.ImportThreadAsync(allUrls[i], _settings, ct);
+                    }
+                    else
+                    {
+                        var source = await _gitHub.ImportThreadAsync(allUrls[i], token, ct);
+                        lastId = JournalStore.UpsertGitHubThread(_cards, source).Id;
+                    }
+                    importedCount++;
+                    BusyProgress.Value = i + 1;
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled = true;
+                    break;
+                }
+            }
+
+            if (importedCount > 0)
+            {
+                if (IsServerMode)
+                    _cards = await _server.GetCardsAsync(_settings);
+                else
+                    SaveLocalJournalQuietly();
+                RefreshCardList(lastId > 0 ? lastId : _selectedCard?.Id);
+            }
+
+            SetStatus(cancelled
+                ? $"Actualización detenida ({importedCount} de {allUrls.Count} hilos sincronizados)."
+                : $"Novedades sincronizadas: {importedCount} hilos de {repos.Count} repositorios.");
+        });
     }
 
     private void SaveAsButton_Click(object sender, RoutedEventArgs e)
@@ -1361,6 +1503,7 @@ public partial class MainWindow : Window
         SyncServerButton.IsEnabled = !busy;
         ImportUrlButton.IsEnabled = !busy;
         ImportRepoButton.IsEnabled = !busy;
+        PullWatchedButton.IsEnabled = !busy;
         SaveDraftButton.IsEnabled = !busy;
         PublishButton.IsEnabled = !busy;
         UnpublishButton.IsEnabled = !busy;
